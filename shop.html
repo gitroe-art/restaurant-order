@@ -130,6 +130,7 @@ let shopId = null, SHOP = { name: "", phone: "" };
 const watchOrders = (cb, e) => B.watchOrders(shopId, cb, e);
 const updateOrder = (id, p) => B.updateOrder(shopId, id, p);
 const fetchPaid = (f, t) => B.fetchPaid(shopId, f, t);
+const fetchExpenses = (f, t) => B.fetchExpenses(shopId, f, t);
 const watchMenu = (cb, e) => B.watchMenu(shopId, cb, e);
 const saveMenuItem = i => B.saveMenuItem(shopId, i);
 const deleteMenuItem = id => B.deleteMenuItem(shopId, id);
@@ -628,7 +629,8 @@ function printReceipt(o) {
 }
 
 // ---------- ยอดขาย ----------
-let salesRange = "today", cFrom = "", cTo = "", salesToken = 0, salesBills = [];
+let salesRange = "today", cFrom = "", cTo = "", salesToken = 0, salesBills = [], salesExps = [];
+const EXP_CATS = ["วัตถุดิบ", "ค่าแรง", "ค่าเช่า", "ค่าน้ำ/ไฟ/แก๊ส", "อุปกรณ์/บรรจุภัณฑ์", "ค่าธรรมเนียมชำระเงิน", "อื่น ๆ"];
 const RANGES = { today: "วันนี้", yesterday: "เมื่อวาน", "7d": "7 วันล่าสุด", month: "เดือนนี้", custom: "กำหนดเอง" };
 function rangeMs() {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -667,11 +669,11 @@ async function loadSales() {
   root.append(rng);
   const out = h("div", { text: "กำลังโหลด...", style: "color:#777;margin:16px 0" });
   root.append(out);
-  let bills;
-  try { const [f, t] = rangeMs(); bills = await fetchPaid(f, t); }
+  let bills, exps;
+  try { const [f, t] = rangeMs(); [bills, exps] = await Promise.all([fetchPaid(f, t), fetchExpenses(f, t)]); }
   catch (e) { if (tok === salesToken) out.textContent = "โหลดยอดขายไม่ได้: " + (e.code || e.message); return; }
   if (tok !== salesToken) return;
-  salesBills = bills;
+  salesBills = bills; salesExps = exps;
   out.remove();
 
   const netB = o => o.net ?? netOf(o);
@@ -681,6 +683,12 @@ async function loadSales() {
   root.append(h("div", { class: "cards" },
     kpi("ยอดขายสุทธิ", money(sum) + " ฿"), kpi("จำนวนบิล", String(bills.length)),
     kpi("เฉลี่ยต่อบิล", money(bills.length ? sum / bills.length : 0) + " ฿"), kpi("ส่วนลดรวม", money(disc) + " ฿")));
+
+  // ค่าใช้จ่ายและกำไรโดยประมาณ
+  const expSum = exps.reduce((s, e) => s + (e.amount || 0), 0), profit = sum - expSum;
+  root.append(h("div", { class: "cards" }, kpi("ค่าใช้จ่ายรวม", money(expSum) + " ฿"),
+    h("div", { class: "kpi" }, h("small", { text: "กำไรโดยประมาณ (ยอดขาย − ค่าใช้จ่าย)" }), h("b", { text: money(profit) + " ฿", style: profit < 0 ? "color:#c92a2a" : "color:#2b8a3e" }))));
+  root.append(expensePanel(exps));
 
   const byMethod = {}, byHour = {}, byDay = {}, byItem = {};
   for (const o of bills) {
@@ -697,7 +705,47 @@ async function loadSales() {
   root.append(panel("ช่วงเวลาที่ขายดี", bars(Object.entries(byHour).sort((a, b) => a[0] - b[0]).map(([k, v]) => [`${String(k).padStart(2, "0")}:00`, v]), fm)));
   root.append(panel("เมนูขายดี (จำนวนจาน)", bars(Object.entries(byItem).sort((a, b) => b[1][0] - a[1][0]).slice(0, 10).map(([k, v]) => [k, v[0], fm(v[1])]), v => v + " จาน")));
   root.append(h("p", { text: "ยอดเมนูคิดตามราคาเมนู ก่อนหักส่วนลด ส่วนยอดขายสุทธิหักส่วนลดแล้ว", style: "color:#999;font-size:12px" }));
-  root.append(h("button", { class: "sbtn", text: "ดาวน์โหลด CSV", disabled: !bills.length, onclick: exportCSV }));
+  root.append(h("button", { class: "sbtn", text: "ดาวน์โหลด CSV", disabled: !bills.length && !exps.length, onclick: exportCSV }));
+}
+
+function expensePanel(exps) {
+  const box = h("div", { class: "panel" }, h("h3", { text: "ค่าใช้จ่าย" }));
+  const cat = h("select", { class: "in" }, ...EXP_CATS.map(c => h("option", { value: c, text: c })));
+  const amt = h("input", { class: "in", type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: "จำนวนเงิน" });
+  const dt = h("input", { class: "in", type: "date", value: dayKey(Date.now()) });
+  const note = h("input", { class: "in", placeholder: "หมายเหตุ (ไม่บังคับ)", maxlength: "100" });
+  const msg = h("div", { class: "msg" });
+  const add = h("button", { class: "pbtn", text: "บันทึกค่าใช้จ่าย" });
+  add.onclick = async () => {
+    msg.textContent = "";
+    const a = Number(amt.value);
+    if (!(a > 0) || a >= 10000000) return (msg.textContent = "กรุณาใส่จำนวนเงินให้ถูกต้อง");
+    if (!dt.value) return (msg.textContent = "กรุณาเลือกวันที่");
+    add.disabled = true;
+    try {
+      await B.addExpense(shopId, { at: new Date(dt.value + "T12:00").getTime(), cat: cat.value, amount: Math.round(a * 100) / 100, note: note.value.trim().slice(0, 100) });
+      loadSales();
+    } catch (e) { msg.textContent = "บันทึกไม่ได้: " + (e.code || e.message); add.disabled = false; }
+  };
+  box.append(h("div", { class: "crow", style: "flex-wrap:wrap" }, dt, cat, amt), note, h("div", { style: "margin:8px 0" }, add), msg);
+  const byCat = {};
+  exps.forEach(e => { byCat[e.cat] = (byCat[e.cat] || 0) + e.amount; });
+  if (exps.length) {
+    box.append(bars(Object.entries(byCat).sort((a, b) => b[1] - a[1]), v => money(v) + " ฿"));
+    const t = h("table", { style: "width:100%;border-collapse:collapse;font-size:14px;margin-top:8px" });
+    for (const e of [...exps].reverse()) {
+      t.append(h("tr", { style: "border-bottom:1px solid #eee" },
+        h("td", { text: new Date(e.at).toLocaleDateString("th-TH", { day: "numeric", month: "short" }), style: "padding:6px 4px;white-space:nowrap" }),
+        h("td", { text: e.cat + (e.note ? " · " + e.note : ""), style: "padding:6px 4px" }),
+        h("td", { text: money(e.amount), style: "padding:6px 4px;text-align:right;white-space:nowrap" }),
+        h("td", { style: "text-align:right" }, h("button", { class: "sbtn danger", text: "ลบ", onclick: async () => {
+          if (!confirm(`ลบค่าใช้จ่าย ${e.cat} ${money(e.amount)} ฿ ?`)) return;
+          try { await B.deleteExpense(shopId, e.id); loadSales(); } catch (er) { alert("ลบไม่ได้: " + (er.code || er.message)); }
+        } }))));
+    }
+    box.append(t);
+  } else box.append(h("p", { text: "ยังไม่มีค่าใช้จ่ายในช่วงเวลานี้", style: "color:#999;margin:8px 0 0" }));
+  return box;
 }
 
 function exportCSV() {
@@ -707,6 +755,8 @@ function exportCSV() {
     rows.push([new Date(o.paidAt).toLocaleString("th-TH"), o.table, o.total, o.discount || 0, o.net ?? netOf(o), METHOD[o.paidMethod] || "",
       (o.items || []).map(i => `${i.name}${i.opts && i.opts.length ? "(" + i.opts.join("/") + ")" : ""}x${i.qty}`).join("; ")].map(q).join(","));
   }
+  rows.push("", ["ค่าใช้จ่าย: วันที่", "หมวด", "จำนวนเงิน", "หมายเหตุ"].map(q).join(","));
+  for (const e of salesExps) rows.push([new Date(e.at).toLocaleDateString("th-TH"), e.cat, e.amount, e.note || ""].map(q).join(","));
   const blob = new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = h("a", { href: URL.createObjectURL(blob), download: `sales-${dayKey(Date.now())}.csv` });
   document.body.append(a); a.click(); a.remove();

@@ -96,6 +96,18 @@ const demo = {
     const k = "demoOrders:" + shop, all = jget(k, {});
     if (all[id]) { all[id] = { ...all[id], ...patch }; jset(k, all); }
   },
+  // ค่าใช้จ่ายของร้าน
+  async fetchExpenses(shop, fromMs, toMs) {
+    return Object.entries(jget("demoExpenses:" + shop, {})).map(([id, d]) => ({ ...d, id }))
+      .filter(e => e.at >= fromMs && e.at < toMs).sort((a, b) => a.at - b.at);
+  },
+  async addExpense(shop, e) {
+    const k = "demoExpenses:" + shop, all = jget(k, {});
+    all["e" + rid()] = { ...e, createdAt: Date.now() }; jset(k, all);
+  },
+  async deleteExpense(shop, id) {
+    const k = "demoExpenses:" + shop, all = jget(k, {}); delete all[id]; jset(k, all);
+  },
   async fetchPaid(shop, fromMs, toMs) {
     return Object.entries(jget("demoOrders:" + shop, {})).map(([id, d]) => norm(id, d))
       .filter(o => o.paid && o.paidAt >= fromMs && o.paidAt < toMs)
@@ -212,6 +224,21 @@ const real = {
     const { f, db } = await fb();
     await f.updateDoc(f.doc(db, "shops", shop, "orders", id), patch);
   },
+  // ค่าใช้จ่าย: ค้นด้วยฟิลด์ at ฟิลด์เดียว (ไม่ต้องสร้าง index)
+  async fetchExpenses(shop, fromMs, toMs) {
+    const { f, db } = await fb();
+    const s = await f.getDocs(f.query(col(f, db, shop, "expenses"),
+      f.where("at", ">=", fromMs), f.where("at", "<", toMs), f.orderBy("at")));
+    return s.docs.map(d => ({ ...d.data(), id: d.id }));
+  },
+  async addExpense(shop, e) {
+    const { f, db } = await fb();
+    await f.addDoc(col(f, db, shop, "expenses"), { ...e, createdAt: Date.now() });
+  },
+  async deleteExpense(shop, id) {
+    const { f, db } = await fb();
+    await f.deleteDoc(f.doc(db, "shops", shop, "expenses", id));
+  },
   // ออเดอร์ที่ชำระแล้วในช่วงเวลา (ค้นด้วยฟิลด์ paidAt ฟิลด์เดียว จึงไม่ต้องสร้าง index)
   async fetchPaid(shop, fromMs, toMs) {
     const { f, db } = await fb();
@@ -243,6 +270,6 @@ const real = {
 export const {
   register, login, logout, resetPassword, onUser, getShop, saveShop,
   isAdmin, listShops, setShopStatus, listOrders, listMenu,
-  addOrder, watchOrder, watchOrders, updateOrder, fetchPaid,
+  addOrder, watchOrder, watchOrders, updateOrder, fetchPaid, fetchExpenses, addExpense, deleteExpense,
   watchMenu, saveMenuItem, deleteMenuItem, seedMenu,
 } = DEMO ? demo : real;
