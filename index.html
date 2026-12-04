@@ -69,8 +69,17 @@ textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font:in
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script type="module">
-import { SHOP_NAME, PROMPTPAY_PHONE, STATUS } from "./config.js";
-import { DEMO, addOrder, watchOrder, watchMenu } from "./backend.js";
+import { STATUS } from "./config.js";
+import * as B from "./backend.js";
+const { DEMO } = B;
+
+// รหัสร้านมาจากลิงก์/QR (?s=รหัสร้าน&t=เลขโต๊ะ)
+const shopId = (new URLSearchParams(location.search).get("s") || "").trim();
+let SHOP = null;
+const addOrder = o => B.addOrder(shopId, o);
+const watchOrder = (id, cb) => B.watchOrder(shopId, id, cb);
+const watchMenu = (cb, e) => B.watchMenu(shopId, cb, e);
+const LAST = "lastOrder:" + shopId;
 
 const $ = id => document.getElementById(id);
 const h = (t, a = {}, ...c) => {
@@ -84,7 +93,7 @@ const h = (t, a = {}, ...c) => {
   e.append(...c);
   return e;
 };
-$("shop").textContent = SHOP_NAME;
+$("shop").textContent = "สั่งอาหาร";
 if (DEMO) $("shop").after(h("span", { text: " โหมดจำลอง", style: "background:#fff;color:#d9480f;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:8px" }));
 const table = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
 $("tbl").textContent = table ? "โต๊ะ " + table : "ไม่ระบุโต๊ะ (สแกน QR ที่โต๊ะ)";
@@ -245,7 +254,7 @@ async function submit() {
   const items = lines.map(l => ({ id: l.id, name: byId[l.id].name, price: unit(l), qty: l.qty, opts: picked(byId[l.id], l.sel).labels }));
   try {
     const id = await addOrder({ table, items, note: note.trim().slice(0, 200), total: total(), status: "new", paid: false });
-    localStorage.setItem("lastOrder", id);
+    localStorage.setItem(LAST, id);
     showSheet(false);
     track(id);
   } catch (e) {
@@ -276,7 +285,7 @@ function track(id) {
 $("newBtn").onclick = () => {
   unsub && unsub();
   lines = []; note = "";
-  localStorage.removeItem("lastOrder");
+  localStorage.removeItem(LAST);
   $("trackView").classList.add("hide");
   $("menuView").classList.remove("hide"); $("bar").classList.remove("hide");
   renderMenu();
@@ -299,23 +308,40 @@ function promptPayPayload(phone, amount) {
   return body + crc16(body);
 }
 function showQR(amount) {
+  // ร้านยังไม่ได้ตั้งเบอร์พร้อมเพย์ที่ถูกต้อง: ไม่แสดง QR (ลูกค้าจ่ายที่เคาน์เตอร์)
+  if (!/^0\d{9}$/.test((SHOP && SHOP.phone) || "")) { $("payCard").classList.add("hide"); return; }
   const q = qrcode(0, "M");
-  q.addData(promptPayPayload(PROMPTPAY_PHONE, amount));
+  q.addData(promptPayPayload(SHOP.phone, amount));
   q.make();
   $("qr").innerHTML = q.createSvgTag({ cellSize: 5, margin: 2 });
   $("payAmt").textContent = `ยอดชำระ ${fmt(amount)} บาท`;
 }
 
-renderMenu();
-watchMenu(list => {
-  MENU = list;
-  byId = Object.fromEntries(list.map(m => [m.id, m]));
-  lines = lines.filter(lineOk);
-  menuLoaded = true;
-  if (!$("menuView").classList.contains("hide")) renderMenu();
-}, err => { menuLoaded = true; MENU = []; renderMenu(); });
-const last = localStorage.getItem("lastOrder");
-if (last) track(last);
+function fatal(msg) {
+  $("menuView").textContent = "";
+  $("menuView").append(h("p", { text: msg, style: "text-align:center;color:#c92a2a;margin:60px 20px" }));
+  $("bar").classList.add("hide"); $("trackView").classList.add("hide");
+  $("tbl").textContent = "";
+}
+
+(async () => {
+  if (!shopId) return fatal("ลิงก์ไม่ถูกต้อง กรุณาสแกน QR ที่โต๊ะอีกครั้ง");
+  try { SHOP = await B.getShop(shopId); }
+  catch { return fatal("โหลดข้อมูลร้านไม่ได้ ลองใหม่อีกครั้ง"); }
+  if (!SHOP) return fatal("ไม่พบร้านนี้ กรุณาตรวจสอบ QR");
+  $("shop").textContent = SHOP.name || "สั่งอาหาร";
+  document.title = SHOP.name || "สั่งอาหาร";
+  renderMenu();
+  watchMenu(list => {
+    MENU = list;
+    byId = Object.fromEntries(list.map(m => [m.id, m]));
+    lines = lines.filter(lineOk);
+    menuLoaded = true;
+    if (!$("menuView").classList.contains("hide")) renderMenu();
+  }, err => { menuLoaded = true; MENU = []; renderMenu(); });
+  const last = localStorage.getItem(LAST);
+  if (last) track(last);
+})();
 </script>
 </body>
 </html>

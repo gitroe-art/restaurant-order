@@ -1,9 +1,8 @@
-// ชั้นกลางระหว่างหน้าเว็บกับฐานข้อมูล
+// ชั้นกลางระหว่างหน้าเว็บกับฐานข้อมูล (หลายร้าน: ทุกอย่างอยู่ใต้ shops/{รหัสร้าน}/...)
 // - โหมดจำลอง (DEMO): เก็บใน localStorage ของเบราว์เซอร์ ไม่ต้องมี Firebase
 //   เปิดอัตโนมัติเมื่อ config.js ยังเป็นค่าตัวอย่าง หรือใส่ ?demo=1 ที่ท้าย URL
-//   หน้าลูกค้าและหน้าร้านที่เปิดในเบราว์เซอร์เดียวกันจะเห็นข้อมูลตรงกัน
-// - โหมดจริง: ใช้ Firestore + Firebase Auth
-// เมนูเก็บที่คอลเลกชัน "menu" (แก้จากหน้าร้าน) ส่วน MENU ใน config.js ใช้เป็นเมนูตั้งต้นเท่านั้น
+// - โหมดจริง: Firestore + Firebase Auth (อีเมล/รหัสผ่าน)
+// รหัสร้าน (shopId) = uid ของบัญชีเจ้าของร้าน
 import { firebaseConfig, MENU as DEFAULT_MENU } from "./config.js";
 
 export const DEMO =
@@ -16,69 +15,90 @@ const norm = (id, d) => ({ id, ...d, createdAtMs: ms(d.createdAt) });
 const clean = o => JSON.parse(JSON.stringify(o)); // ตัดค่า undefined ที่ Firestore ไม่รับ
 const bySort = (a, b) => (a.sort ?? 0) - (b.sort ?? 0);
 const seedList = () => DEFAULT_MENU.map((x, i) => ({ ...x, sort: i, available: true }));
+const err = (code, message = code) => Object.assign(new Error(message), { code });
 
 // ---------- โหมดจำลอง ----------
-const KEY = "demoOrders", MK = "demoMenu";
-const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-const write = o => { localStorage.setItem(KEY, JSON.stringify(o)); emit(); };
-const readMenu = () => {
-  let m = null;
-  try { m = JSON.parse(localStorage.getItem(MK)); } catch {}
-  if (!Array.isArray(m)) { m = seedList(); localStorage.setItem(MK, JSON.stringify(m)); }
-  return m;
-};
-const writeMenu = m => { localStorage.setItem(MK, JSON.stringify(m)); memit(); };
-const subs = new Set(), msubs = new Set();
-const emit = () => subs.forEach(f => f());
-const memit = () => msubs.forEach(f => f());
-window.addEventListener("storage", e => { if (e.key === KEY) emit(); if (e.key === MK) memit(); });
+const subs = new Set();
+const emit = key => subs.forEach(s => s.key === key && s.f());
+const sub = (key, f) => { const s = { key, f }; subs.add(s); f(); return () => subs.delete(s); };
+window.addEventListener("storage", e => emit(e.key));
+const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
+const jset = (k, v) => { localStorage.setItem(k, JSON.stringify(v)); emit(k); };
+const rid = () => Math.random().toString(36).slice(2, 10);
 
 const demo = {
-  async addOrder(data) {
-    const id = "demo" + Math.random().toString(36).slice(2, 10);
-    const all = read();
+  // บัญชี (ในโหมดจำลองเก็บรหัสผ่านในเบราว์เซอร์ ใช้ทดลองเท่านั้น)
+  async register(email, pw, name, phone) {
+    email = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) throw err("auth/invalid-email");
+    if (pw.length < 6) throw err("auth/weak-password");
+    const users = jget("demoUsers", {});
+    if (users[email]) throw err("auth/email-already-in-use");
+    const uid = "demo" + rid() + rid();
+    users[email] = { pw, uid };
+    jset("demoUsers", users);
+    await demo.saveShop(uid, { name, phone, createdAt: Date.now() });
+    jset("demoSession", { uid, email });
+  },
+  async login(email, pw) {
+    const u = jget("demoUsers", {})[email.trim().toLowerCase()];
+    if (!u || u.pw !== pw) throw err("auth/invalid-credential");
+    jset("demoSession", { uid: u.uid, email: email.trim().toLowerCase() });
+  },
+  async logout() { jset("demoSession", null); },
+  async resetPassword() {},
+  onUser(cb) { return sub("demoSession", () => cb(jget("demoSession", null))); },
+
+  // ข้อมูลร้าน
+  async getShop(id) { const s = jget("demoShops", {})[id]; return s ? { id, ...s } : null; },
+  async saveShop(uid, data) {
+    const all = jget("demoShops", {});
+    all[uid] = { ...all[uid], ...data };
+    jset("demoShops", all);
+  },
+
+  // ออเดอร์
+  async addOrder(shop, data) {
+    const id = "demo" + rid() + rid();
+    const k = "demoOrders:" + shop, all = jget(k, {});
     all[id] = { ...data, createdAt: Date.now() };
-    write(all);
+    jset(k, all);
     return id;
   },
-  watchOrder(id, cb) {
-    const f = () => { const o = read()[id]; cb(o ? norm(id, o) : null); };
-    subs.add(f); f();
-    return () => subs.delete(f);
+  watchOrder(shop, id, cb) {
+    const k = "demoOrders:" + shop;
+    return sub(k, () => { const o = jget(k, {})[id]; cb(o ? norm(id, o) : null); });
   },
-  watchOrders(cb) {
-    const f = () => cb(Object.entries(read()).map(([id, d]) => norm(id, d)).sort((a, b) => b.createdAtMs - a.createdAtMs));
-    subs.add(f); f();
-    return () => subs.delete(f);
+  watchOrders(shop, cb) {
+    const k = "demoOrders:" + shop;
+    return sub(k, () => cb(Object.entries(jget(k, {})).map(([id, d]) => norm(id, d)).sort((a, b) => b.createdAtMs - a.createdAtMs)));
   },
-  async updateOrder(id, patch) {
-    const all = read();
-    if (all[id]) { all[id] = { ...all[id], ...patch }; write(all); }
+  async updateOrder(shop, id, patch) {
+    const k = "demoOrders:" + shop, all = jget(k, {});
+    if (all[id]) { all[id] = { ...all[id], ...patch }; jset(k, all); }
   },
-  async fetchPaid(fromMs, toMs) {
-    return Object.entries(read()).map(([id, d]) => norm(id, d))
+  async fetchPaid(shop, fromMs, toMs) {
+    return Object.entries(jget("demoOrders:" + shop, {})).map(([id, d]) => norm(id, d))
       .filter(o => o.paid && o.paidAt >= fromMs && o.paidAt < toMs)
       .sort((a, b) => a.paidAt - b.paidAt);
   },
-  watchMenu(cb) {
-    const f = () => cb(readMenu().slice().sort(bySort));
-    msubs.add(f); f();
-    return () => msubs.delete(f);
+
+  // เมนู
+  watchMenu(shop, cb) {
+    const k = "demoMenu:" + shop;
+    return sub(k, () => cb(jget(k, []).slice().sort(bySort)));
   },
-  async saveMenuItem(item) {
-    const m = readMenu();
-    const id = item.id || "i" + Math.random().toString(36).slice(2, 9);
+  async saveMenuItem(shop, item) {
+    const k = "demoMenu:" + shop, m = jget(k, []);
+    const id = item.id || "i" + rid();
     const next = clean({ ...item, id });
     const i = m.findIndex(x => x.id === id);
     if (i >= 0) m[i] = next; else m.push(next);
-    writeMenu(m);
+    jset(k, m);
     return id;
   },
-  async deleteMenuItem(id) { writeMenu(readMenu().filter(x => x.id !== id)); },
-  async seedMenu() { writeMenu(seedList()); },
-  onUser(cb) { cb({ email: "demo" }); },
-  async login() {},
-  async logout() { location.reload(); },
+  async deleteMenuItem(shop, id) { const k = "demoMenu:" + shop; jset(k, jget(k, []).filter(x => x.id !== id)); },
+  async seedMenu(shop) { jset("demoMenu:" + shop, seedList().map(x => ({ ...x, id: "i" + rid() }))); },
 };
 
 // ---------- โหมดจริง (Firebase) ----------
@@ -93,66 +113,88 @@ function fb() {
   })());
 }
 function lazyUnsub(p) { let off = false, u = null; p.then(x => { u = x; if (off) u(); }); return () => { off = true; u && u(); }; }
+const col = (f, db, shop, name) => f.collection(db, "shops", shop, name);
 
 const real = {
-  async addOrder(data) {
-    const { f, db } = await fb();
-    const ref = await f.addDoc(f.collection(db, "orders"), { ...data, createdAt: f.serverTimestamp() });
-    return ref.id;
-  },
-  watchOrder(id, cb) {
-    return lazyUnsub(fb().then(({ f, db }) =>
-      f.onSnapshot(f.doc(db, "orders", id), s => cb(s.exists() ? norm(s.id, s.data({ serverTimestamps: "estimate" })) : null))));
-  },
-  watchOrders(cb, onErr) {
-    return lazyUnsub(fb().then(({ f, db }) =>
-      f.onSnapshot(f.query(f.collection(db, "orders"), f.orderBy("createdAt", "desc"), f.limit(100)),
-        s => cb(s.docs.map(d => norm(d.id, d.data({ serverTimestamps: "estimate" })))), onErr)));
-  },
-  async updateOrder(id, patch) {
-    const { f, db } = await fb();
-    await f.updateDoc(f.doc(db, "orders", id), patch);
-  },
-  // ออเดอร์ที่ชำระแล้วในช่วงเวลา (ค้นด้วยฟิลด์ paidAt ฟิลด์เดียว จึงไม่ต้องสร้าง index)
-  async fetchPaid(fromMs, toMs) {
-    const { f, db } = await fb();
-    const s = await f.getDocs(f.query(f.collection(db, "orders"),
-      f.where("paidAt", ">=", fromMs), f.where("paidAt", "<", toMs), f.orderBy("paidAt")));
-    return s.docs.map(d => norm(d.id, d.data({ serverTimestamps: "estimate" }))).filter(o => o.paid);
-  },
-  watchMenu(cb, onErr) {
-    return lazyUnsub(fb().then(({ f, db }) =>
-      f.onSnapshot(f.collection(db, "menu"), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort(bySort)), onErr)));
-  },
-  async saveMenuItem(item) {
-    const { f, db } = await fb();
-    const id = item.id || f.doc(f.collection(db, "menu")).id;
-    const { id: _drop, ...data } = clean(item);
-    await f.setDoc(f.doc(db, "menu", id), data);
-    return id;
-  },
-  async deleteMenuItem(id) {
-    const { f, db } = await fb();
-    await f.deleteDoc(f.doc(db, "menu", id));
-  },
-  async seedMenu() {
-    for (const m of seedList()) await real.saveMenuItem({ ...m, id: undefined });
-  },
-  onUser(cb) {
-    return lazyUnsub(fb().then(({ au, auth }) => au.onAuthStateChanged(auth, cb)));
+  async register(email, pw, name, phone) {
+    const { au, auth } = await fb();
+    const cred = await au.createUserWithEmailAndPassword(auth, email.trim(), pw);
+    await real.saveShop(cred.user.uid, { name, phone, createdAt: Date.now() });
   },
   async login(email, pw) {
     const { au, auth } = await fb();
-    await au.signInWithEmailAndPassword(auth, email, pw);
+    await au.signInWithEmailAndPassword(auth, email.trim(), pw);
   },
   async logout() {
     const { au, auth } = await fb();
     await au.signOut(auth);
   },
+  async resetPassword(email) {
+    const { au, auth } = await fb();
+    await au.sendPasswordResetEmail(auth, email.trim());
+  },
+  onUser(cb) {
+    return lazyUnsub(fb().then(({ au, auth }) => au.onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, email: u.email } : null))));
+  },
+
+  async getShop(id) {
+    const { f, db } = await fb();
+    const s = await f.getDoc(f.doc(db, "shops", id));
+    return s.exists() ? { id, ...s.data() } : null;
+  },
+  async saveShop(uid, data) {
+    const { f, db } = await fb();
+    await f.setDoc(f.doc(db, "shops", uid), clean(data), { merge: true });
+  },
+
+  async addOrder(shop, data) {
+    const { f, db } = await fb();
+    const ref = await f.addDoc(col(f, db, shop, "orders"), { ...data, createdAt: f.serverTimestamp() });
+    return ref.id;
+  },
+  watchOrder(shop, id, cb) {
+    return lazyUnsub(fb().then(({ f, db }) =>
+      f.onSnapshot(f.doc(db, "shops", shop, "orders", id), s => cb(s.exists() ? norm(s.id, s.data({ serverTimestamps: "estimate" })) : null))));
+  },
+  watchOrders(shop, cb, onErr) {
+    return lazyUnsub(fb().then(({ f, db }) =>
+      f.onSnapshot(f.query(col(f, db, shop, "orders"), f.orderBy("createdAt", "desc"), f.limit(100)),
+        s => cb(s.docs.map(d => norm(d.id, d.data({ serverTimestamps: "estimate" })))), onErr)));
+  },
+  async updateOrder(shop, id, patch) {
+    const { f, db } = await fb();
+    await f.updateDoc(f.doc(db, "shops", shop, "orders", id), patch);
+  },
+  // ออเดอร์ที่ชำระแล้วในช่วงเวลา (ค้นด้วยฟิลด์ paidAt ฟิลด์เดียว จึงไม่ต้องสร้าง index)
+  async fetchPaid(shop, fromMs, toMs) {
+    const { f, db } = await fb();
+    const s = await f.getDocs(f.query(col(f, db, shop, "orders"),
+      f.where("paidAt", ">=", fromMs), f.where("paidAt", "<", toMs), f.orderBy("paidAt")));
+    return s.docs.map(d => norm(d.id, d.data({ serverTimestamps: "estimate" }))).filter(o => o.paid);
+  },
+
+  watchMenu(shop, cb, onErr) {
+    return lazyUnsub(fb().then(({ f, db }) =>
+      f.onSnapshot(col(f, db, shop, "menu"), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort(bySort)), onErr)));
+  },
+  async saveMenuItem(shop, item) {
+    const { f, db } = await fb();
+    const id = item.id || f.doc(col(f, db, shop, "menu")).id;
+    const { id: _drop, ...data } = clean(item);
+    await f.setDoc(f.doc(db, "shops", shop, "menu", id), data);
+    return id;
+  },
+  async deleteMenuItem(shop, id) {
+    const { f, db } = await fb();
+    await f.deleteDoc(f.doc(db, "shops", shop, "menu", id));
+  },
+  async seedMenu(shop) {
+    for (const m of seedList()) await real.saveMenuItem(shop, { ...m, id: undefined });
+  },
 };
 
 export const {
+  register, login, logout, resetPassword, onUser, getShop, saveShop,
   addOrder, watchOrder, watchOrders, updateOrder, fetchPaid,
   watchMenu, saveMenuItem, deleteMenuItem, seedMenu,
-  onUser, login, logout,
 } = DEMO ? demo : real;

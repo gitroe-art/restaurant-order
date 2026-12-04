@@ -15,6 +15,12 @@ button{font:inherit;cursor:pointer}
 #login{max-width:340px;margin:60px auto;background:#fff;padding:20px;border-radius:12px}
 #login input{width:100%;padding:10px;margin:6px 0;border:1px solid #ccc;border-radius:8px;font-size:16px}
 #login button{width:100%;padding:12px;border:0;border-radius:8px;background:#d9480f;color:#fff;margin-top:8px}
+#login button:disabled{background:#ccc}
+#login .alt{display:flex;justify-content:space-between;gap:10px;margin-top:14px;font-size:14px}
+#login a,#settings a{color:#d9480f}
+#settings{max-width:620px;margin:0 auto;padding:12px}
+#settings .panel input[readonly]{background:#f6f6f6}
+.ok{color:#2b8a3e;font-size:14px;min-height:18px;margin-top:6px}
 #err{color:#c92a2a;font-size:14px;min-height:18px}
 #board{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;padding:12px}
 .col{background:#e9e6df;border-radius:12px;padding:10px;min-height:200px}
@@ -82,12 +88,17 @@ button{font:inherit;cursor:pointer}
 </style>
 </head>
 <body>
-<div id="login">
-  <h2 style="margin-top:0">เข้าสู่ระบบร้าน</h2>
-  <input id="email" type="email" placeholder="อีเมล" autocomplete="username">
-  <input id="pw" type="password" placeholder="รหัสผ่าน" autocomplete="current-password">
+<div id="login" class="hide">
+  <h2 id="authTitle" style="margin-top:0"></h2>
+  <p id="authSub" style="margin:0 0 6px;color:#777;font-size:14px"></p>
+  <input id="sname" data-m="register setup" placeholder="ชื่อร้าน" maxlength="60" autocomplete="organization">
+  <input id="sphone" data-m="register setup" type="tel" inputmode="numeric" placeholder="เบอร์พร้อมเพย์ 10 หลัก (ใช้สร้าง QR รับเงิน)" maxlength="10">
+  <input id="email" data-m="login register" type="email" placeholder="อีเมล" autocomplete="username">
+  <input id="pw" data-m="login register" type="password" placeholder="รหัสผ่าน" autocomplete="current-password">
+  <input id="pw2" data-m="register" type="password" placeholder="ยืนยันรหัสผ่าน" autocomplete="new-password">
   <div id="err"></div>
-  <button id="loginBtn">เข้าสู่ระบบ</button>
+  <button id="loginBtn"></button>
+  <div class="alt"><a href="#" id="altLink"></a><a href="#" id="forgot" data-m="login">ลืมรหัสผ่าน</a><a href="#" id="outAlt" data-m="setup">ออกจากระบบ</a></div>
 </div>
 
 <div id="app" class="hide">
@@ -96,6 +107,7 @@ button{font:inherit;cursor:pointer}
       <button class="hbtn on" id="tabOrders">ออเดอร์</button>
       <button class="hbtn" id="tabSales">ยอดขาย</button>
       <button class="hbtn" id="tabMenu">จัดการเมนู</button>
+      <button class="hbtn" id="tabSettings">ตั้งค่าร้าน</button>
       <button class="hbtn" id="soundBtn">เปิดเสียงเตือน</button>
       <button class="hbtn" id="outBtn">ออก</button>
     </div>
@@ -103,13 +115,25 @@ button{font:inherit;cursor:pointer}
   <div id="board"></div>
   <div id="sales" class="hide"></div>
   <div id="menuMgr" class="hide"></div>
+  <div id="settings" class="hide"></div>
 </div>
 <div id="sheet" class="hide"><div id="sheetBody"></div></div>
 <div id="receipt"></div>
 
 <script type="module">
-import { SHOP_NAME, STATUS } from "./config.js";
-import { DEMO, watchOrders, updateOrder, fetchPaid, watchMenu, saveMenuItem, deleteMenuItem, seedMenu, onUser, login, logout } from "./backend.js";
+import { STATUS } from "./config.js";
+import * as B from "./backend.js";
+const { DEMO } = B;
+
+// รหัสร้านปัจจุบัน (uid ของเจ้าของร้าน) และข้อมูลร้าน — ฟังก์ชันด้านล่างเรียก backend โดยแนบรหัสร้านให้เอง
+let shopId = null, SHOP = { name: "", phone: "" };
+const watchOrders = (cb, e) => B.watchOrders(shopId, cb, e);
+const updateOrder = (id, p) => B.updateOrder(shopId, id, p);
+const fetchPaid = (f, t) => B.fetchPaid(shopId, f, t);
+const watchMenu = (cb, e) => B.watchMenu(shopId, cb, e);
+const saveMenuItem = i => B.saveMenuItem(shopId, i);
+const deleteMenuItem = id => B.deleteMenuItem(shopId, id);
+const seedMenu = () => B.seedMenu(shopId);
 
 const $ = id => document.getElementById(id);
 const h = (t, a = {}, ...c) => {
@@ -123,28 +147,136 @@ const h = (t, a = {}, ...c) => {
   e.append(...c);
   return e;
 };
-$("title").textContent = SHOP_NAME + (DEMO ? " (โหมดจำลอง)" : "");
+const setTitle = () => { $("title").textContent = (SHOP.name || "ร้านของฉัน") + (DEMO ? " (โหมดจำลอง)" : ""); };
 
-$("loginBtn").onclick = async () => {
-  $("err").textContent = "";
-  try { await login($("email").value.trim(), $("pw").value); }
-  catch { $("err").textContent = "อีเมลหรือรหัสผ่านไม่ถูกต้อง"; }
+// ---------- สมัครสมาชิก / เข้าสู่ระบบ ----------
+// โหมด: login = เข้าสู่ระบบ, register = สมัครร้านใหม่, setup = ล็อกอินแล้วแต่ยังไม่มีข้อมูลร้าน
+let authMode = "login";
+const AUTH_ERR = {
+  "auth/email-already-in-use": "อีเมลนี้สมัครไว้แล้ว ลองเข้าสู่ระบบแทน",
+  "auth/invalid-email": "รูปแบบอีเมลไม่ถูกต้อง",
+  "auth/weak-password": "รหัสผ่านสั้นเกินไป (อย่างน้อย 6 ตัวอักษร)",
+  "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/wrong-password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/user-not-found": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/too-many-requests": "ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่",
+  "auth/operation-not-allowed": "ยังไม่ได้เปิดการล็อกอินด้วยอีเมล/รหัสผ่านใน Firebase",
+  "auth/network-request-failed": "เชื่อมต่ออินเทอร์เน็ตไม่ได้",
+  "permission-denied": "ไม่มีสิทธิ์บันทึก (ตรวจกฎ Firestore ว่าวางชุดล่าสุดแล้ว)",
 };
-$("outBtn").onclick = () => logout();
+const authMsg = e => AUTH_ERR[e && e.code] || "เกิดข้อผิดพลาด: " + ((e && (e.code || e.message)) || e);
+const validPhone = p => /^0\d{9}$/.test(p);
+
+function showAuth(mode) {
+  authMode = mode;
+  $("login").classList.remove("hide");
+  $("app").classList.add("hide");
+  $("err").textContent = "";
+  document.querySelectorAll("#login [data-m]").forEach(el => el.classList.toggle("hide", !el.dataset.m.split(" ").includes(mode)));
+  $("authTitle").textContent = { login: "เข้าสู่ระบบร้าน", register: "สมัครสมาชิกร้านค้า", setup: "ตั้งค่าร้านของคุณ" }[mode];
+  $("authSub").textContent = { login: "", register: "สมัครครั้งเดียว แล้วจัดการเมนู รับออเดอร์ และดูยอดขายของร้านตัวเองได้", setup: "บัญชีนี้ยังไม่มีข้อมูลร้าน กรอกชื่อร้านและเบอร์พร้อมเพย์เพื่อเริ่มใช้งาน" }[mode];
+  $("loginBtn").textContent = { login: "เข้าสู่ระบบ", register: "สมัครสมาชิก", setup: "บันทึกและเริ่มใช้งาน" }[mode];
+  $("altLink").textContent = mode === "login" ? "ยังไม่มีร้าน? สมัครสมาชิก" : mode === "register" ? "มีบัญชีแล้ว? เข้าสู่ระบบ" : "";
+  $("altLink").classList.toggle("hide", mode === "setup");
+}
+$("altLink").onclick = e => { e.preventDefault(); showAuth(authMode === "login" ? "register" : "login"); };
+$("outAlt").onclick = e => { e.preventDefault(); B.logout(); };
+$("forgot").onclick = async e => {
+  e.preventDefault();
+  const em = $("email").value.trim();
+  if (!em) { $("err").textContent = "กรอกอีเมลก่อน แล้วกด “ลืมรหัสผ่าน” อีกครั้ง"; return; }
+  try { await B.resetPassword(em); $("err").style.color = "#2b8a3e"; $("err").textContent = "ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว (ถ้าอีเมลนี้มีในระบบ)"; }
+  catch (x) { $("err").style.color = ""; $("err").textContent = authMsg(x); }
+};
+
+let lastUser = null, busy = false;
+$("loginBtn").onclick = async () => {
+  const btn = $("loginBtn");
+  $("err").style.color = ""; $("err").textContent = "";
+  const email = $("email").value.trim(), pw = $("pw").value;
+  const name = $("sname").value.trim(), phone = $("sphone").value.replace(/\D/g, "");
+  const bad = m => { $("err").textContent = m; };
+  if (authMode !== "login") {
+    if (!name) return bad("กรุณาใส่ชื่อร้าน");
+    if (!validPhone(phone)) return bad("เบอร์พร้อมเพย์ต้องเป็นตัวเลข 10 หลัก เช่น 0812345678");
+  }
+  if (authMode === "register") {
+    if (!email) return bad("กรุณาใส่อีเมล");
+    if (pw.length < 6) return bad("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร");
+    if (pw !== $("pw2").value) return bad("รหัสผ่านทั้งสองช่องไม่ตรงกัน");
+  }
+  btn.disabled = true;
+  busy = true;
+  try {
+    if (authMode === "login") await B.login(email, pw);
+    else if (authMode === "register") await B.register(email, pw, name, phone);
+    else await B.saveShop(shopId, { name, phone, createdAt: Date.now() });
+  } catch (x) { busy = false; btn.disabled = false; return bad(authMsg(x)); }
+  busy = false; btn.disabled = false;
+  if (authMode !== "login") handleUser(lastUser);
+};
+["email", "pw", "pw2", "sname", "sphone"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); }));
+$("outBtn").onclick = () => B.logout();
 
 // ---------- แท็บ ----------
 function tab(name) {
   $("board").classList.toggle("hide", name !== "orders");
   $("menuMgr").classList.toggle("hide", name !== "menu");
   $("sales").classList.toggle("hide", name !== "sales");
+  $("settings").classList.toggle("hide", name !== "settings");
   $("tabOrders").classList.toggle("on", name === "orders");
   $("tabMenu").classList.toggle("on", name === "menu");
   $("tabSales").classList.toggle("on", name === "sales");
+  $("tabSettings").classList.toggle("on", name === "settings");
   if (name === "sales") loadSales();
+  if (name === "settings") renderSettings();
 }
 $("tabOrders").onclick = () => tab("orders");
 $("tabMenu").onclick = () => tab("menu");
 $("tabSales").onclick = () => tab("sales");
+$("tabSettings").onclick = () => tab("settings");
+
+// ---------- ตั้งค่าร้าน ----------
+function customerBase() { return new URL("./", location.href).href; }
+function shopQuery(extra) {
+  const q = new URLSearchParams({ s: shopId, ...extra });
+  if (DEMO) q.set("demo", "1");
+  return q.toString();
+}
+function renderSettings() {
+  const root = $("settings");
+  root.textContent = "";
+  const name = h("input", { class: "in", value: SHOP.name || "", maxlength: "60" });
+  const phone = h("input", { class: "in", type: "tel", inputmode: "numeric", value: SHOP.phone || "", maxlength: "10", placeholder: "0812345678" });
+  const msg = h("div", { class: "msg" }), ok = h("div", { class: "ok" });
+  const save = h("button", { class: "pbtn", text: "บันทึก" });
+  save.onclick = async () => {
+    msg.textContent = ok.textContent = "";
+    const n = name.value.trim(), p = phone.value.replace(/\D/g, "");
+    if (!n) return (msg.textContent = "กรุณาใส่ชื่อร้าน");
+    if (!validPhone(p)) return (msg.textContent = "เบอร์พร้อมเพย์ต้องเป็นตัวเลข 10 หลัก");
+    save.disabled = true;
+    try { await B.saveShop(shopId, { name: n, phone: p }); SHOP = { ...SHOP, name: n, phone: p }; setTitle(); ok.textContent = "บันทึกแล้ว"; }
+    catch (e) { msg.textContent = authMsg(e); }
+    save.disabled = false;
+  };
+  root.append(h("div", { class: "panel" }, h("h3", { text: "ข้อมูลร้าน" }),
+    h("label", { class: "f", text: "ชื่อร้าน (แสดงบนหน้าสั่งอาหารของลูกค้า)" }), name,
+    h("label", { class: "f", text: "เบอร์พร้อมเพย์ (ใช้สร้าง QR รับเงินให้ลูกค้า)" }), phone, msg, ok, h("div", { class: "toolbar", style: "margin-top:10px" }, save)));
+
+  const link = `${customerBase()}?${shopQuery({ t: "1" })}`;
+  const li = h("input", { class: "in", readonly: "", value: link });
+  const copied = h("span", { class: "ok" });
+  root.append(h("div", { class: "panel" }, h("h3", { text: "ลิงก์สั่งอาหารของร้านคุณ" }),
+    h("p", { text: "ท้ายลิงก์ t= คือเลขโต๊ะ (ตัวอย่างนี้คือโต๊ะ 1) ใช้ QR ประจำโต๊ะด้านล่างจะสะดวกกว่า", style: "color:#777;font-size:14px;margin-top:0" }), li,
+    h("div", { class: "toolbar", style: "margin-top:10px" },
+      h("button", { class: "sbtn", text: "คัดลอกลิงก์", onclick: async () => { try { await navigator.clipboard.writeText(link); copied.textContent = "คัดลอกแล้ว"; } catch { li.select(); copied.textContent = "กด Ctrl/Cmd+C เพื่อคัดลอก"; } } }),
+      h("a", { class: "pbtn", href: `qr-tables.html?${shopQuery({ name: SHOP.name || "" })}`, target: "_blank", text: "สร้าง QR ประจำโต๊ะ", style: "text-decoration:none" }),
+      copied)));
+  root.append(h("div", { class: "panel" }, h("h3", { text: "บัญชี" }),
+    h("p", { text: "อีเมลที่ใช้เข้าสู่ระบบ: " + (lastUser && lastUser.email || "-"), style: "margin:0 0 10px" }),
+    h("button", { class: "sbtn danger", text: "ออกจากระบบ", onclick: () => B.logout() })));
+}
 
 // ---------- เสียงเตือน ----------
 let soundOn = false, ctx = null;
@@ -175,11 +307,26 @@ const nextOf = { new: "cooking", cooking: "ready", ready: "done" };
 const nextLabel = { new: "รับ/เริ่มทำ", cooking: "ทำเสร็จ", ready: "เสิร์ฟแล้ว" };
 let orders = [], menu = [], offOrders = null, offMenu = null, seen = null;
 
-onUser(user => {
-  $("login").classList.toggle("hide", !!user);
-  $("app").classList.toggle("hide", !user);
+B.onUser(u => {
+  lastUser = u;
+  if (busy && authMode === "register") return; // รอให้บันทึกข้อมูลร้านเสร็จก่อน (handleUser จะถูกเรียกหลังสมัคร)
+  handleUser(u);
+});
+
+async function handleUser(user) {
   offOrders && offOrders(); offMenu && offMenu();
-  if (!user) return;
+  offOrders = offMenu = null; orders = []; menu = [];
+  if (!user) { shopId = null; SHOP = { name: "", phone: "" }; showAuth("login"); return; }
+  shopId = user.uid;
+  let shop = null;
+  try { shop = await B.getShop(shopId); }
+  catch (e) { showAuth("login"); $("err").textContent = "โหลดข้อมูลร้านไม่ได้: " + authMsg(e); return; }
+  if (!shop) { showAuth("setup"); return; }
+  SHOP = shop;
+  setTitle();
+  $("login").classList.add("hide");
+  $("app").classList.remove("hide");
+  tab("orders");
   seen = null;
   offOrders = watchOrders(list => {
     orders = list;
@@ -188,7 +335,7 @@ onUser(user => {
     renderOrders();
   }, err => { alert("อ่านออเดอร์ไม่ได้ (ตรวจกฎ Firestore และอีเมลร้าน): " + err.code); });
   offMenu = watchMenu(list => { menu = list; renderMenuMgr(); }, err => { alert("อ่านเมนูไม่ได้: " + err.code); });
-});
+}
 
 function renderOrders() {
   const board = $("board");
@@ -460,7 +607,7 @@ function printReceipt(o) {
   const r = $("receipt");
   r.textContent = "";
   const line = (a, b) => h("div", { class: "r" }, h("span", { text: a }), h("span", { text: b }));
-  r.append(h("div", { text: SHOP_NAME, style: "text-align:center;font-weight:bold" }),
+  r.append(h("div", { text: SHOP.name, style: "text-align:center;font-weight:bold" }),
     h("div", { text: `โต๊ะ ${o.table} · ${new Date(o.paidAt || Date.now()).toLocaleString("th-TH")}`, style: "text-align:center" }), h("hr"));
   for (const i of o.items || []) {
     r.append(line(`${i.name} ×${i.qty}`, money(i.price * i.qty)));
