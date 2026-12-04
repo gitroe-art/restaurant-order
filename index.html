@@ -274,11 +274,12 @@ function track(id) {
     const order = ["new", "cooking", "ready", "done"];
     $("stText").textContent = STATUS[o.status] || o.status;
     $("steps").textContent = "";
-    order.forEach((k, i) => $("steps").append(h("div", { class: i <= order.indexOf(o.status) ? "on" : "" })));
+    if (o.status !== "cancelled") order.forEach((k, i) => $("steps").append(h("div", { class: i <= order.indexOf(o.status) ? "on" : "" })));
     $("sumText").textContent = o.items.map(i => `${i.name}${i.opts && i.opts.length ? " (" + i.opts.join(", ") + ")" : ""} ×${i.qty}`).join("\n")
       + (o.note ? `\nหมายเหตุ: ${o.note}` : "") + `\nรวม ${fmt(o.total)} บาท`;
-    $("payCard").classList.toggle("hide", !!o.paid);
-    if (!o.paid) showQR(o.total);
+    const cx = o.status === "cancelled";
+    $("payCard").classList.toggle("hide", !!o.paid || cx);
+    if (!o.paid && !cx) showQR(o.total);
   });
 }
 

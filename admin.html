@@ -296,7 +296,7 @@ async function detail(s) {
         h("td", { text: o.table }),
         h("td", { text: (o.items || []).map(i => `${i.name}×${i.qty}`).join(", "), style: "white-space:normal;min-width:180px" }),
         h("td", { class: "n", text: money(o.total) }),
-        h("td", { text: (o.paid ? "จ่ายแล้ว" : "ยังไม่จ่าย") })))))));
+        h("td", { text: (o.status === "cancelled" ? "ยกเลิก" : o.paid ? "จ่ายแล้ว" : "ยังไม่จ่าย") })))))));
   } catch (e) { info.textContent = "โหลดรายละเอียดไม่ได้: " + (e.code || e.message); }
 }
 $("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").classList.add("hide"); };

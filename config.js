@@ -63,4 +63,5 @@ export const STATUS = {
   cooking: "กำลังทำ",
   ready: "พร้อมเสิร์ฟ",
   done: "เสร็จสิ้น",
+  cancelled: "ออเดอร์ถูกยกเลิก",
 };

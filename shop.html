@@ -364,6 +364,7 @@ function orderCard(o) {
   const t = h("small", { text: new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) + (o.paid ? ` · จ่ายแล้ว (${METHOD[o.paidMethod] || "ไม่ระบุ"})` : " · ยังไม่จ่าย") });
   const acts = h("div", { class: "acts", style: "flex-wrap:wrap" });
   if (nextOf[o.status]) acts.append(h("button", { text: nextLabel[o.status], onclick: () => updateOrder(o.id, { status: nextOf[o.status] }) }));
+  if (!o.paid) acts.append(h("button", { class: "sec", text: "ยกเลิกออเดอร์", onclick: () => { if (confirm(`ยกเลิกออเดอร์โต๊ะ ${o.table} (${(o.total || 0).toLocaleString("th-TH")} ฿) ?\nลูกค้าจะเห็นว่าออเดอร์ถูกยกเลิก`)) updateOrder(o.id, { status: "cancelled" }); } }));
   if (o.paid) {
     acts.append(h("button", { class: "sec", text: "ใบเสร็จ", onclick: () => printReceipt(o) }),
       h("button", { class: "sec", text: "ยกเลิกรับเงิน", onclick: () => { if (confirm(`ยกเลิกการรับเงินโต๊ะ ${o.table} ?`)) updateOrder(o.id, { paid: false, paidAt: null, paidMethod: null, discount: 0, net: null, received: null, change: null }); } }));
