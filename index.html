@@ -48,6 +48,7 @@ textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font:in
 <header><h1 id="shop"></h1><small id="tbl"></small></header>
 
 <main id="menuView"></main>
+<p id="credit" style="text-align:center;font-size:12px;margin:4px 0 90px"><a href="credits.html" style="color:#999">เครดิตรูปภาพ</a></p>
 <div class="bar" id="bar"><button id="orderBtn" disabled>ใส่ตะกร้าก่อน</button></div>
 
 <main id="trackView" class="hide">
@@ -134,9 +135,15 @@ function changeQty(l, d) {
 function thumb(m) {
   const box = h("div", { class: "thumb", text: m.emoji || "🍽️" });
   if (m.img) {
-    const im = h("img", { alt: "", loading: "lazy" });
+    const im = h("img", { alt: "" });
     im.onload = () => { box.textContent = ""; box.append(im); };
-    im.src = m.img;
+    const load = () => { im.src = m.img; };
+    // รูปจากไฟล์ (menu-img/...) โหลดเมื่อเลื่อนมาใกล้จอ ส่วนรูปที่ร้านอัปโหลดเองเป็น data URL โหลดทันที
+    if (m.img.startsWith("data:") || !("IntersectionObserver" in window)) load();
+    else {
+      const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); load(); } }, { rootMargin: "300px" });
+      io.observe(box);
+    }
   }
   return box;
 }
