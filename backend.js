@@ -3,7 +3,9 @@
 //   เปิดอัตโนมัติเมื่อ config.js ยังเป็นค่าตัวอย่าง หรือใส่ ?demo=1 ที่ท้าย URL
 // - โหมดจริง: Firestore + Firebase Auth (อีเมล/รหัสผ่าน)
 // รหัสร้าน (shopId) = uid ของบัญชีเจ้าของร้าน
-import { firebaseConfig, APPCHECK_SITE_KEY, MENU as DEFAULT_MENU } from "./config.js";
+import * as CFG from "./config.js";
+const { firebaseConfig, MENU: DEFAULT_MENU } = CFG;
+const APPCHECK_SITE_KEY = CFG.APPCHECK_SITE_KEY || ""; // เว้นว่าง = ไม่เปิด App Check
 
 export const DEMO =
   new URLSearchParams(location.search).get("demo") === "1" ||
