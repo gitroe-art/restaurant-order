@@ -48,11 +48,11 @@ textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font:in
 <header><h1 id="shop"></h1><small id="tbl"></small></header>
 
 <main id="menuView"></main>
-<p id="credit" style="text-align:center;font-size:12px;margin:4px 0 90px"><a href="credits.html" style="color:#999">เครดิตรูปภาพ</a></p>
 <div class="bar" id="bar"><button id="orderBtn" disabled>ใส่ตะกร้าก่อน</button></div>
 
 <main id="trackView" class="hide">
   <div class="card">
+    <div id="moveNote" class="hide" style="background:#fff3bf;border-radius:8px;padding:8px 10px;text-align:center;margin:6px 0;font-size:14px"></div>
     <div class="status" id="stText"></div>
     <div class="steps" id="steps"></div>
     <div id="sumText"></div>
@@ -96,7 +96,7 @@ const h = (t, a = {}, ...c) => {
 };
 $("shop").textContent = "สั่งอาหาร";
 if (DEMO) $("shop").after(h("span", { text: " โหมดจำลอง", style: "background:#fff;color:#d9480f;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:8px" }));
-const table = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
+let table = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
 $("tbl").textContent = table ? "โต๊ะ " + table : "ไม่ระบุโต๊ะ (สแกน QR ที่โต๊ะ)";
 
 const fmt = n => n.toLocaleString("th-TH");
@@ -279,6 +279,11 @@ function track(id) {
   unsub = watchOrder(id, o => {
     if (!o) return;
     const order = ["new", "cooking", "ready", "done"];
+    if (o.table && o.table !== table) { // ร้านย้ายโต๊ะให้
+      table = o.table; $("tbl").textContent = "โต๊ะ " + table;
+      $("moveNote").textContent = `ร้านย้ายออเดอร์ของคุณไปที่โต๊ะ ${table} แล้ว`;
+      $("moveNote").classList.remove("hide");
+    }
     $("stText").textContent = STATUS[o.status] || o.status;
     $("steps").textContent = "";
     if (o.status !== "cancelled") order.forEach((k, i) => $("steps").append(h("div", { class: i <= order.indexOf(o.status) ? "on" : "" })));
