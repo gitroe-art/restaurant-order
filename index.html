@@ -330,6 +330,7 @@ function fatal(msg) {
   try { SHOP = await B.getShop(shopId); }
   catch { return fatal("โหลดข้อมูลร้านไม่ได้ ลองใหม่อีกครั้ง"); }
   if (!SHOP) return fatal("ไม่พบร้านนี้ กรุณาตรวจสอบ QR");
+  if (SHOP.status === "pending") return fatal("ร้านนี้ยังไม่เปิดให้บริการ");
   if (SHOP.status === "suspended") return fatal("ร้านนี้งดรับออเดอร์ชั่วคราว");
   $("shop").textContent = SHOP.name || "สั่งอาหาร";
   document.title = SHOP.name || "สั่งอาหาร";

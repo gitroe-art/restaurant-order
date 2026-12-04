@@ -3,7 +3,7 @@
 //   เปิดอัตโนมัติเมื่อ config.js ยังเป็นค่าตัวอย่าง หรือใส่ ?demo=1 ที่ท้าย URL
 // - โหมดจริง: Firestore + Firebase Auth (อีเมล/รหัสผ่าน)
 // รหัสร้าน (shopId) = uid ของบัญชีเจ้าของร้าน
-import { firebaseConfig, MENU as DEFAULT_MENU } from "./config.js";
+import { firebaseConfig, APPCHECK_SITE_KEY, MENU as DEFAULT_MENU } from "./config.js";
 
 export const DEMO =
   new URLSearchParams(location.search).get("demo") === "1" ||
@@ -38,7 +38,7 @@ const demo = {
     const uid = "demo" + rid() + rid();
     users[email] = { pw, uid };
     jset("demoUsers", users);
-    await demo.saveShop(uid, { name, phone, createdAt: Date.now() });
+    await demo.saveShop(uid, { name, phone, createdAt: Date.now(), status: "pending" });
     jset("demoSession", { uid, email });
   },
   async login(email, pw) {
@@ -126,6 +126,10 @@ function fb() {
       import(V + "firebase-app.js"), import(V + "firebase-firestore.js"), import(V + "firebase-auth.js"),
     ]);
     const app = a.initializeApp(firebaseConfig);
+    if (APPCHECK_SITE_KEY) {
+      const ac = await import(V + "firebase-app-check.js");
+      ac.initializeAppCheck(app, { provider: new ac.ReCaptchaV3Provider(APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+    }
     return { f, au, db: f.getFirestore(app), auth: au.getAuth(app) };
   })());
 }
@@ -136,7 +140,7 @@ const real = {
   async register(email, pw, name, phone) {
     const { au, auth } = await fb();
     const cred = await au.createUserWithEmailAndPassword(auth, email.trim(), pw);
-    await real.saveShop(cred.user.uid, { name, phone, createdAt: Date.now() });
+    await real.saveShop(cred.user.uid, { name, phone, createdAt: Date.now(), status: "pending" });
   },
   async login(email, pw) {
     const { au, auth } = await fb();

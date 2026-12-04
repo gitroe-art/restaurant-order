@@ -32,7 +32,7 @@ main{max-width:1000px;margin:0 auto;padding:12px}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{padding:8px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
 th{color:#777;font-weight:500}td.n,th.n{text-align:right}
-.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#ebfbee;color:#2b8a3e}.tag.off{background:#fff5f5;color:#c92a2a}
+.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#ebfbee;color:#2b8a3e}.tag.off{background:#fff5f5;color:#c92a2a}.tag.wait{background:#fff9db;color:#e67700}
 .sbtn{background:#e9ecef;color:#333;border:0;border-radius:8px;padding:6px 10px;font-size:13px}.sbtn.danger{color:#c92a2a}
 .pbtn{background:#d9480f;color:#fff;border:0;border-radius:8px;padding:9px 14px}
 .in{padding:9px;border:1px solid #ccc;border-radius:8px;font:inherit}
@@ -187,6 +187,10 @@ async function loadAll() {
 
 const stOf = s => stats.get(s.id) || { sales: 0, bills: 0, methods: {} };
 const suspended = s => s.status === "suspended";
+const pending = s => s.status === "pending";
+const stLabel = s => pending(s) ? "รออนุมัติ" : suspended(s) ? "ถูกระงับ" : "ใช้งาน";
+const stTag = s => h("span", { class: "tag" + (suspended(s) ? " off" : pending(s) ? " wait" : ""), text: stLabel(s) });
+const actLabel = (s, long) => pending(s) ? (long ? "อนุมัติร้านนี้" : "อนุมัติ") : suspended(s) ? (long ? "เปิดใช้ร้านนี้" : "เปิดใช้") : (long ? "ระงับร้านนี้" : "ระงับ");
 
 function bars(entries, fmtV) {
   const box = h("div");
@@ -211,6 +215,7 @@ function renderOverview() {
     kpi("ร้านทั้งหมด", String(shops.length)),
     kpi("ร้านที่มียอดในช่วงนี้", String(all.filter(x => x.st.bills > 0).length)),
     kpi("สมัครใหม่ 7 วัน", String(shops.filter(s => s.createdAt >= weekAgo).length)),
+    kpi("รออนุมัติ", String(shops.filter(pending).length)),
     kpi("ถูกระงับ", String(shops.filter(suspended).length)),
     kpi("ยอดขายรวมทุกร้าน", money(sales) + " ฿"),
     kpi("จำนวนบิลรวม", String(bills))));
@@ -234,7 +239,7 @@ function renderShops() {
     panel.textContent = "";
     const term = search.trim().toLowerCase();
     const rows = shops.filter(s => !term || [s.name, s.phone, s.id].some(x => (x || "").toLowerCase().includes(term)))
-      .sort((a, b) => stOf(b).sales - stOf(a).sales || (b.createdAt || 0) - (a.createdAt || 0));
+      .sort((a, b) => pending(b) - pending(a) || stOf(b).sales - stOf(a).sales || (b.createdAt || 0) - (a.createdAt || 0));
     if (!rows.length) { panel.append(h("p", { text: "ไม่พบร้าน", class: "mut", style: "margin:0" })); return; }
     const head = h("tr", {}, ...["ชื่อร้าน", "เบอร์พร้อมเพย์", "สมัครเมื่อ"].map(t => h("th", { text: t })),
       h("th", { class: "n", text: "บิล" }), h("th", { class: "n", text: "ยอดขาย" }), h("th", { text: "สถานะ" }), h("th", { text: "" }));
@@ -242,9 +247,9 @@ function renderShops() {
       const st = stOf(s);
       return h("tr", {}, h("td", { text: s.name || "(ไม่มีชื่อ)" }), h("td", { text: s.phone || "-" }), h("td", { text: dateTh(s.createdAt) }),
         h("td", { class: "n", text: st.error ? "?" : String(st.bills) }), h("td", { class: "n", text: st.error ? "?" : money(st.sales) }),
-        h("td", {}, h("span", { class: "tag" + (suspended(s) ? " off" : ""), text: suspended(s) ? "ถูกระงับ" : "ใช้งาน" })),
+        h("td", {}, stTag(s)),
         h("td", {}, h("button", { class: "sbtn", text: "ดูรายละเอียด", onclick: () => detail(s) }), " ",
-          h("button", { class: "sbtn" + (suspended(s) ? "" : " danger"), text: suspended(s) ? "เปิดใช้" : "ระงับ", onclick: () => toggle(s) })));
+          h("button", { class: "sbtn" + (suspended(s) || pending(s) ? "" : " danger"), text: actLabel(s), onclick: () => toggle(s) })));
     });
     panel.append(h("table", {}, h("thead", {}, head), h("tbody", {}, ...body)));
   };
@@ -252,10 +257,10 @@ function renderShops() {
 }
 
 async function toggle(s) {
-  const next = suspended(s) ? "active" : "suspended";
+  const next = suspended(s) || pending(s) ? "active" : "suspended";
   const msg = next === "suspended"
     ? `ระงับร้าน “${s.name}” ?\nลูกค้าจะสั่งอาหารที่ร้านนี้ไม่ได้ และเจ้าของร้านจะเข้าใช้งานไม่ได้ (ข้อมูลไม่หาย)`
-    : `เปิดใช้งานร้าน “${s.name}” อีกครั้ง ?`;
+    : pending(s) ? `อนุมัติร้าน “${s.name}” (เบอร์ ${s.phone}) ให้เริ่มใช้งาน ?` : `เปิดใช้งานร้าน “${s.name}” อีกครั้ง ?`;
   if (!confirm(msg)) return;
   try { await B.setShopStatus(s.id, next); s.status = next; renderOverview(); renderShops(); if (!$("sheet").classList.contains("hide")) detail(s); }
   catch (e) { alert("เปลี่ยนสถานะไม่ได้: " + (e.code || e.message)); }
@@ -268,7 +273,7 @@ async function detail(s) {
   const close = () => $("sheet").classList.add("hide");
   body.append(h("h3", { text: s.name || "(ไม่มีชื่อ)" }),
     h("div", { class: "kv" },
-      h("span", { text: "สถานะ" }), h("span", {}, h("span", { class: "tag" + (suspended(s) ? " off" : ""), text: suspended(s) ? "ถูกระงับ" : "ใช้งาน" })),
+      h("span", { text: "สถานะ" }), h("span", {}, stTag(s)),
       h("span", { text: "เบอร์พร้อมเพย์" }), h("span", { text: s.phone || "-" }),
       h("span", { text: "สมัครเมื่อ" }), h("span", { text: dateTh(s.createdAt) }),
       h("span", { text: "รหัสร้าน" }), h("span", { text: s.id, style: "word-break:break-all;font-size:12px" })),
@@ -279,7 +284,7 @@ async function detail(s) {
   const info = h("div", { class: "mut", text: "กำลังโหลดเมนูและออเดอร์ล่าสุด..." });
   body.append(info,
     h("div", { class: "bar", style: "margin-top:12px" },
-      h("button", { class: "sbtn" + (suspended(s) ? "" : " danger"), text: suspended(s) ? "เปิดใช้ร้านนี้" : "ระงับร้านนี้", onclick: () => toggle(s) }),
+      h("button", { class: "sbtn" + (suspended(s) || pending(s) ? "" : " danger"), text: actLabel(s, true), onclick: () => toggle(s) }),
       h("button", { class: "sbtn", text: "ปิด", onclick: close })));
   $("sheet").classList.remove("hide");
   try {
@@ -306,7 +311,7 @@ function exportCSV() {
   const rows = [["รหัสร้าน", "ชื่อร้าน", "เบอร์พร้อมเพย์", "สมัครเมื่อ", "สถานะ", `บิล(${RANGES[range]})`, `ยอดขาย(${RANGES[range]})`].map(q).join(",")];
   for (const s of shops) {
     const st = stOf(s);
-    rows.push([s.id, s.name, s.phone, s.createdAt ? new Date(s.createdAt).toLocaleString("th-TH") : "", suspended(s) ? "ถูกระงับ" : "ใช้งาน", st.bills, st.sales].map(q).join(","));
+    rows.push([s.id, s.name, s.phone, s.createdAt ? new Date(s.createdAt).toLocaleString("th-TH") : "", stLabel(s), st.bills, st.sales].map(q).join(","));
   }
   const blob = new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = h("a", { href: URL.createObjectURL(blob), download: "shops.csv" });
