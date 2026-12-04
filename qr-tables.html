@@ -36,6 +36,7 @@ body{margin:0;font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif;ba
   <div><label>ที่อยู่หน้าลูกค้า</label><input class="url" id="base" value="https://gitroe-art.github.io/restaurant-order/"></div>
   <div><label>รหัสร้าน (ได้จากหน้าร้าน &gt; ตั้งค่าร้าน)</label><input class="url" id="sid" value="" placeholder="เปิดจากปุ่ม “สร้าง QR ประจำโต๊ะ” จะกรอกให้เอง"></div>
   <div><label>ชื่อร้านบนป้าย</label><input id="shop" value="ร้านอาหาร"></div>
+  <div><label>QR ซื้อกลับบ้าน</label><input id="ta" type="checkbox" checked style="width:22px;height:22px"></div>
   <div><label>ตั้งแต่โต๊ะ</label><input class="n" id="from" type="number" min="1" value="1"></div>
   <div><label>ถึงโต๊ะ</label><input class="n" id="to" type="number" min="1" max="100" value="10"></div>
   <button id="print">พิมพ์</button>
@@ -55,7 +56,9 @@ function draw() {
   if (!sid) { sheet.textContent = "กรุณากรอกรหัสร้าน (เปิดหน้านี้จากปุ่ม “สร้าง QR ประจำโต๊ะ” ในหน้าร้าน > ตั้งค่าร้าน)"; return; }
   const a = Math.max(1, Number($("from").value) || 1);
   const b = Math.min(100, Math.max(a, Number($("to").value) || a));
-  for (let t = a; t <= b; t++) {
+  const list = ($("ta").checked ? ["TA"] : []);
+  for (let t = a; t <= b; t++) list.push(t);
+  for (const t of list) {
     const url = `${base}?s=${encodeURIComponent(sid)}${demo ? "&demo=1" : ""}&t=${t}`;
     const q = qrcode(0, "M");
     q.addData(url);
@@ -63,9 +66,9 @@ function draw() {
     const card = document.createElement("div");
     card.className = "card";
     const shop = document.createElement("div"); shop.className = "shop"; shop.textContent = $("shop").value;
-    const h2 = document.createElement("h2"); h2.textContent = "โต๊ะ " + t;
+    const h2 = document.createElement("h2"); h2.textContent = t === "TA" ? "ซื้อกลับบ้าน" : "โต๊ะ " + t;
     const qr = document.createElement("div"); qr.innerHTML = q.createSvgTag({ scalable: true, margin: 1 });
-    const tx = document.createElement("div"); tx.className = "t"; tx.textContent = "สแกนเพื่อสั่งอาหาร";
+    const tx = document.createElement("div"); tx.className = "t"; tx.textContent = t === "TA" ? "สแกนเพื่อสั่งกลับบ้าน (รับคิว)" : "สแกนเพื่อสั่งอาหาร";
     const sm = document.createElement("small"); sm.textContent = url;
     card.append(shop, h2, qr, tx, sm);
     sheet.append(card);
@@ -77,7 +80,7 @@ const demo = qp.get("demo") === "1";
 $("sid").value = qp.get("s") || "";
 if (qp.get("name")) $("shop").value = qp.get("name");
 if (location.protocol.startsWith("http")) $("base").value = new URL("./", location.href).href;
-["base", "sid", "shop", "from", "to"].forEach(id => $(id).addEventListener("input", draw));
+["base", "sid", "shop", "from", "to", "ta"].forEach(id => $(id).addEventListener("input", draw));
 $("print").onclick = () => window.print();
 draw();
 </script>

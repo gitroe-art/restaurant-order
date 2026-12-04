@@ -96,8 +96,11 @@ const h = (t, a = {}, ...c) => {
 };
 $("shop").textContent = "สั่งอาหาร";
 if (DEMO) $("shop").after(h("span", { text: " โหมดจำลอง", style: "background:#fff;color:#d9480f;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:8px" }));
+let cname = localStorage.getItem("cname") || "";
 let table = (new URLSearchParams(location.search).get("t") || "").slice(0, 10);
-$("tbl").textContent = table ? "โต๊ะ " + table : "ไม่ระบุโต๊ะ (สแกน QR ที่โต๊ะ)";
+const TAKE = () => table === "TA";
+const tableName = () => TAKE() ? "ซื้อกลับบ้าน" : "โต๊ะ " + table;
+$("tbl").textContent = table ? tableName() : "ไม่ระบุโต๊ะ (สแกน QR ที่โต๊ะ)";
 
 const fmt = n => n.toLocaleString("th-TH");
 // เมนูมาจากฐานข้อมูล (ร้านแก้ได้ที่ shop.html > จัดการเมนู)
@@ -231,7 +234,7 @@ function openCart() {
   const draw = () => {
     const body = $("sheetBody");
     body.textContent = "";
-    body.append(h("h3", { text: "ตะกร้าของโต๊ะ " + table }));
+    body.append(h("h3", { text: TAKE() ? "ตะกร้า (ซื้อกลับบ้าน)" : "ตะกร้าของโต๊ะ " + table }));
     for (const l of lines) {
       const m = byId[l.id], p = picked(m, l.sel);
       const left = h("div", {}, h("div", { text: m.name }));
@@ -247,6 +250,11 @@ function openCart() {
     const ta = h("textarea", { rows: "2", maxlength: "200", placeholder: "หมายเหตุถึงครัว (เช่น แพ้อาหาร ไม่ใส่ผัก)" });
     ta.value = note; ta.oninput = () => { note = ta.value; };
     body.append(ta);
+    if (TAKE()) {
+      const nm = h("input", { maxlength: "20", placeholder: "ชื่อของคุณ (ให้ร้านเรียกรับของ)", style: "width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin-top:8px;font:inherit;box-sizing:border-box" });
+      nm.value = cname; nm.oninput = () => { cname = nm.value; localStorage.setItem("cname", cname); };
+      body.append(nm);
+    }
     body.append(h("div", { style: "display:flex;justify-content:space-between;margin:14px 0;font-size:18px" }, h("b", { text: "รวม" }), h("b", { text: fmt(total()) + " บาท" })));
     body.append(h("button", { class: "btn", id: "confirmBtn", text: "ยืนยันสั่งอาหาร", onclick: submit }),
       h("button", { class: "btn ghost", text: "เลือกเมนูเพิ่ม", onclick: () => { showSheet(false); renderMenu(); } }));
@@ -260,7 +268,7 @@ async function submit() {
   btn.disabled = true; btn.textContent = "กำลังส่ง...";
   const items = lines.map(l => ({ id: l.id, name: byId[l.id].name, price: unit(l), qty: l.qty, opts: picked(byId[l.id], l.sel).labels }));
   try {
-    const id = await addOrder({ table, items, note: note.trim().slice(0, 200), total: total(), status: "new", paid: false });
+    const id = await addOrder({ table, ...(TAKE() && cname.trim() ? { cname: cname.trim().slice(0, 20) } : {}), items, note: note.trim().slice(0, 200), total: total(), status: "new", paid: false });
     localStorage.setItem(LAST, id);
     showSheet(false);
     track(id);
@@ -280,11 +288,11 @@ function track(id) {
     if (!o) return;
     const order = ["new", "cooking", "ready", "done"];
     if (o.table && o.table !== table) { // ร้านย้ายโต๊ะให้
-      table = o.table; $("tbl").textContent = "โต๊ะ " + table;
+      table = o.table; $("tbl").textContent = tableName();
       $("moveNote").textContent = `ร้านย้ายออเดอร์ของคุณไปที่โต๊ะ ${table} แล้ว`;
       $("moveNote").classList.remove("hide");
     }
-    $("stText").textContent = STATUS[o.status] || o.status;
+    $("stText").textContent = (o.table === "TA" ? (o.q ? `คิวที่ ${o.q} · ` : "รอร้านออกเลขคิว · ") : "") + (STATUS[o.status] || o.status);
     $("steps").textContent = "";
     if (o.status !== "cancelled") order.forEach((k, i) => $("steps").append(h("div", { class: i <= order.indexOf(o.status) ? "on" : "" })));
     $("sumText").textContent = o.items.map(i => `${i.name}${i.opts && i.opts.length ? " (" + i.opts.join(", ") + ")" : ""} ×${i.qty}`).join("\n")

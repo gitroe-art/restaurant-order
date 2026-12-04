@@ -324,6 +324,20 @@ const money = n => (n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 }
 const netOf = o => Math.max(0, (o.total || 0) - (o.discount || 0));
 const nextOf = { new: "cooking", cooking: "ready", ready: "done" };
 const nextLabel = { new: "รับ/เริ่มทำ", cooking: "ทำเสร็จ", ready: "เสิร์ฟแล้ว" };
+// ซื้อกลับบ้าน: QR ใบเดียว (t=TA) ลูกค้าแต่ละคนได้เลขคิววิ่งต่อเนื่องในแต่ละวัน ร้านเป็นคนออกเลขให้
+const TA = "TA";
+const grpOf = o => o.table === TA ? TA + "#" + o.id : o.table; // ซื้อกลับ: 1 ออเดอร์ = 1 กลุ่ม ไม่ถูกรวมกับคนอื่น
+const tlabel = o => o.table === TA ? "ซื้อกลับ" + (o.q ? ` คิว ${o.q}` : "") + (o.cname ? ` · ${o.cname}` : "") : "โต๊ะ " + o.table;
+const assigning = new Set();
+function assignQueues(list) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const todays = list.filter(o => o.table === TA && o.createdAtMs >= d0.getTime());
+  let max = Math.max(0, ...todays.map(o => o.q || 0));
+  todays.filter(o => !o.q && !assigning.has(o.id)).sort((a, b) => a.createdAtMs - b.createdAtMs).forEach(o => {
+    assigning.add(o.id);
+    updateOrder(o.id, { q: ++max }).catch(() => assigning.delete(o.id));
+  });
+}
 let quietUntil = 0; // ช่วงที่ร้านสร้างออเดอร์แยกเอง ไม่ต้องเตือนเสียง
 let orders = [], menu = [], offOrders = null, offMenu = null, seen = null;
 
@@ -357,6 +371,7 @@ async function handleUser(user) {
     orders = list;
     if (seen && Date.now() > quietUntil && list.some(o => !seen.has(o.id))) beep();
     seen = new Set(list.map(o => o.id));
+    assignQueues(list);
     renderOrders();
   }, err => { alert("อ่านออเดอร์ไม่ได้ (ตรวจกฎ Firestore และอีเมลร้าน): " + err.code); });
   offMenu = watchMenu(list => { menu = list; renderMenuMgr(); }, err => { alert("อ่านเมนูไม่ได้: " + err.code); });
@@ -389,7 +404,7 @@ async function moveTable(o) {
 
 function orderCard(o) {
   const d = h("div", { class: "ord" + (o.paid ? " paid" : "") });
-  const top = h("div", { class: "top" }, h("span", { text: "โต๊ะ " + o.table }), h("span", { text: (o.total || 0).toLocaleString("th-TH") + " ฿" }));
+  const top = h("div", { class: "top" }, h("span", { text: tlabel(o) }), h("span", { text: (o.total || 0).toLocaleString("th-TH") + " ฿" }));
   const ul = h("ul");
   for (const i of o.items || []) {
     const li = h("li", { text: `${i.name} ×${i.qty}` });
@@ -401,18 +416,18 @@ function orderCard(o) {
   const t = h("small", { text: new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) + (o.paid ? ` · จ่ายแล้ว (${methodLabel(o)})` : " · ยังไม่จ่าย") });
   const acts = h("div", { class: "acts", style: "flex-wrap:wrap" });
   if (nextOf[o.status]) acts.append(h("button", { text: nextLabel[o.status], onclick: () => updateOrder(o.id, { status: nextOf[o.status] }) }));
-  if (!o.paid) acts.append(h("button", { class: "sec", text: "ย้ายโต๊ะ", onclick: () => moveTable(o) }));
-  if (!o.paid) acts.append(h("button", { class: "sec", text: "ยกเลิกออเดอร์", onclick: () => { if (confirm(`ยกเลิกออเดอร์โต๊ะ ${o.table} (${(o.total || 0).toLocaleString("th-TH")} ฿) ?\nลูกค้าจะเห็นว่าออเดอร์ถูกยกเลิก`)) updateOrder(o.id, { status: "cancelled" }); } }));
+  if (!o.paid && o.table !== TA) acts.append(h("button", { class: "sec", text: "ย้ายโต๊ะ", onclick: () => moveTable(o) }));
+  if (!o.paid) acts.append(h("button", { class: "sec", text: "ยกเลิกออเดอร์", onclick: () => { if (confirm(`ยกเลิกออเดอร์ ${tlabel(o)} (${(o.total || 0).toLocaleString("th-TH")} ฿) ?\nลูกค้าจะเห็นว่าออเดอร์ถูกยกเลิก`)) updateOrder(o.id, { status: "cancelled" }); } }));
   if (o.paid) {
     acts.append(h("button", { class: "sec", text: "ใบเสร็จ", onclick: () => printReceipt(o) }),
       h("button", { class: "sec", text: o.billId ? "ยกเลิกรับเงิน (ทั้งบิล)" : "ยกเลิกรับเงิน", onclick: () => {
         const grp = o.billId ? orders.filter(x => x.paid && x.billId === o.billId) : [o];
-        if (confirm(`ยกเลิกการรับเงิน${grp.length > 1 ? `ทั้งบิล (${grp.length} ออเดอร์)` : ` โต๊ะ ${o.table}`} ?`))
+        if (confirm(`ยกเลิกการรับเงิน${grp.length > 1 ? `ทั้งบิล (${grp.length} ออเดอร์)` : ` ${tlabel(o)}`} ?`))
           grp.forEach(x => updateOrder(x.id, { paid: false, paidAt: null, paidMethod: null, discount: 0, net: null, received: null, change: null, billId: null, billLead: null, pays: null }));
       } }));
   } else {
     acts.append(h("button", { text: "รับเงิน", onclick: () => payDialog(o) }),
-      h("button", { class: "sec", text: "แยก/รวมบิล", onclick: () => billDialog(o.table) }));
+      h("button", { class: "sec", text: "แยก/รวมบิล", onclick: () => billDialog(grpOf(o)) }));
   }
   d.append(top, ul, note, t, acts);
   return d;
@@ -604,7 +619,7 @@ function payDialog(o) {
   };
   const draw = () => {
     body.textContent = "";
-    body.append(h("h3", { text: `รับเงิน โต๊ะ ${o.table}` }),
+    body.append(h("h3", { text: `รับเงิน ${tlabel(o)}` }),
       h("div", { text: (o.items || []).map(i => `${i.name} ×${i.qty}`).join(", "), style: "font-size:13px;color:#777" }));
     const disc = h("input", { class: "in", type: "number", min: "0", placeholder: "0", value: discount ? String(discount) : "" });
     disc.oninput = () => { discount = Math.min(Math.max(Number(disc.value) || 0, 0), o.total || 0); update(); };
@@ -658,11 +673,12 @@ function billDialog(startTable) {
   const sel = {}; // "orderId:index" -> จำนวนที่เลือกเข้าบิลนี้
   const key = (o, i) => o.id + ":" + i;
   const tables = [];
-  const addTable = t => { tables.push(t); openOrders().filter(o => o.table === t).forEach(o => (o.items || []).forEach((it, i) => { sel[key(o, i)] = it.qty; })); };
+  const gl = k => { const x = orders.find(o => grpOf(o) === k); return x ? tlabel(x) : "โต๊ะ " + k; };
+  const addTable = t => { tables.push(t); openOrders().filter(o => grpOf(o) === t).forEach(o => (o.items || []).forEach((it, i) => { sel[key(o, i)] = it.qty; })); };
   addTable(startTable);
   let discount = 0, people = 2;
   const pays = [{ m: "cash", amt: null }];
-  const billOrders = () => openOrders().filter(o => tables.includes(o.table));
+  const billOrders = () => openOrders().filter(o => tables.includes(grpOf(o)));
   const lineAmt = (it, q) => it.price * q;
   const selTotal = () => r2(billOrders().reduce((s, o) => s + (o.items || []).reduce((a, it, i) => a + lineAmt(it, Math.min(sel[key(o, i)] || 0, it.qty)), 0), 0));
   const netV = () => Math.max(0, r2(selTotal() - discount));
@@ -697,14 +713,14 @@ function billDialog(startTable) {
     body.append(h("h3", { text: "คิดเงิน / แยกบิล / รวมบิล" }));
     // โต๊ะในบิลนี้
     const chips = h("div", { class: "chips" });
-    tables.forEach((t, idx) => chips.append(h("button", { text: `โต๊ะ ${t}${idx ? " ✕" : ""}`, onclick: () => {
+    tables.forEach((t, idx) => chips.append(h("button", { text: `${gl(t)}${idx ? " ✕" : ""}`, onclick: () => {
       if (!idx) return;
       tables.splice(idx, 1); Object.keys(sel).forEach(k => { if (!billOrders().some(o => k.startsWith(o.id + ":"))) delete sel[k]; }); draw();
     } })));
     body.append(chips);
-    const others = [...new Set(openOrders().map(o => o.table))].filter(t => !tables.includes(t));
+    const others = [...new Set(openOrders().map(grpOf))].filter(t => !tables.includes(t));
     if (others.length) {
-      const s = h("select", { class: "in", style: "flex:1" }, h("option", { value: "", text: "รวมโต๊ะอื่นเข้าบิลนี้..." }), ...others.map(t => h("option", { value: t, text: `โต๊ะ ${t}` })));
+      const s = h("select", { class: "in", style: "flex:1" }, h("option", { value: "", text: "รวมโต๊ะอื่นเข้าบิลนี้..." }), ...others.map(t => h("option", { value: t, text: gl(t) })));
       s.onchange = () => { if (s.value) { addTable(s.value); draw(); } };
       body.append(h("div", { class: "crow", style: "margin:6px 0" }, s));
     }
@@ -713,7 +729,7 @@ function billDialog(startTable) {
       h("button", { class: "sbtn", text: "ล้างที่เลือก", onclick: () => { Object.keys(sel).forEach(k => { sel[k] = 0; }); draw(); } })));
     // รายการ
     for (const o of billOrders()) {
-      body.append(h("div", { text: `โต๊ะ ${o.table} · ${new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} · ${STATUS[o.status] || o.status}`, style: "font-weight:700;font-size:13px;margin:10px 0 2px;color:#555" }));
+      body.append(h("div", { text: `${tlabel(o)} · ${new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} · ${STATUS[o.status] || o.status}`, style: "font-weight:700;font-size:13px;margin:10px 0 2px;color:#555" }));
       (o.items || []).forEach((it, i) => {
         const k = key(o, i), q = Math.min(sel[k] || 0, it.qty);
         const qEl = h("b", { text: `${q}/${it.qty}`, style: "min-width:44px;text-align:center" });
@@ -797,7 +813,7 @@ function billDialog(startTable) {
       for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
         if (p.whole) continue;
-        await B.addOrder(shopId, { table: p.o.table, items: p.picked, note: p.o.note || "", total: p.total, status: p.o.status, splitFrom: p.o.id, ...fields(p, i === 0), paid: true });
+        await B.addOrder(shopId, { table: p.o.table, ...(p.o.q ? { q: p.o.q } : {}), ...(p.o.cname ? { cname: p.o.cname } : {}), items: p.picked, note: p.o.note || "", total: p.total, status: p.o.status, splitFrom: p.o.id, ...fields(p, i === 0), paid: true });
         await updateOrder(p.o.id, { items: p.rest, total: p.restTotal });
       }
       for (let i = 0; i < parts.length; i++) if (parts[i].whole) await updateOrder(parts[i].o.id, fields(parts[i], i === 0));
@@ -805,8 +821,8 @@ function billDialog(startTable) {
       msg.textContent = "บันทึกไม่ได้: " + (e.code || e.message) + " — ตรวจรายการบนบอร์ดก่อนกดซ้ำ";
       confirmBtn.disabled = false; confirmBtn.textContent = "ยืนยันรับเงิน"; return;
     }
-    const b = { tables: [...new Set(parts.map(p => p.o.table))], items: parts.flatMap(p => p.picked), total: T, discount, net: c.net, pays: payList, received: c.tend, change: c.over, paidAt: now };
-    const remain = openOrders().some(o => tables.includes(o.table) && !parts.some(p => p.o.id === o.id && p.whole)); // ยังมีรายการค้าง
+    const b = { tables: [...new Set(parts.map(p => tlabel(p.o)))], items: parts.flatMap(p => p.picked), total: T, discount, net: c.net, pays: payList, received: c.tend, change: c.over, paidAt: now };
+    const remain = openOrders().some(o => tables.includes(grpOf(o)) && !parts.some(p => p.o.id === o.id && p.whole)); // ยังมีรายการค้าง
     body.textContent = "";
     body.append(h("h3", { text: "รับเงินเรียบร้อย" }), h("div", { class: "big", text: `${money(c.net)} บาท · ${payList.map(p => `${METHOD[p.m]} ${money(p.amt)}`).join(" + ") || "ไม่มียอดชำระ"}` }));
     if (c.over > 0) body.append(h("div", { class: "change", text: `เงินทอน ${money(c.over)} บาท` }));
@@ -831,7 +847,7 @@ function billOf(o) {
   }
   const cash = o.paidMethod === "cash" && !o.billId;
   return {
-    tables: [...new Set(g.map(x => x.table))], items: Object.values(items),
+    tables: [...new Set(g.map(tlabel))], items: Object.values(items),
     total: g.reduce((s, x) => s + (x.total || 0), 0), discount: g.reduce((s, x) => s + (x.discount || 0), 0), net,
     pays: lead ? lead.pays : [{ m: o.paidMethod, amt: net }],
     received: lead ? lead.received : (cash ? o.received : null), change: lead ? lead.change : (cash ? o.change : 0), paidAt: o.paidAt,
@@ -845,7 +861,7 @@ function printBill(b) {
   r.textContent = "";
   const line = (a, c) => h("div", { class: "r" }, h("span", { text: a }), h("span", { text: c }));
   r.append(h("div", { text: SHOP.name, style: "text-align:center;font-weight:bold" }),
-    h("div", { text: `โต๊ะ ${b.tables.join(", ")} · ${new Date(b.paidAt || Date.now()).toLocaleString("th-TH")}`, style: "text-align:center" }), h("hr"));
+    h("div", { text: `${b.tables.join(", ")} · ${new Date(b.paidAt || Date.now()).toLocaleString("th-TH")}`, style: "text-align:center" }), h("hr"));
   for (const i of b.items) {
     r.append(line(`${i.name} ×${i.qty}`, money(i.price * i.qty)));
     if (i.opts && i.opts.length) r.append(h("div", { text: "  " + i.opts.join(", "), style: "font-size:11px" }));
@@ -993,7 +1009,7 @@ function exportCSV() {
   const q = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
   const rows = [["วันเวลาชำระ", "โต๊ะ", "ยอดอาหาร", "ส่วนลด", "สุทธิ", "วิธีชำระ", "รหัสบิล", "รายการ"].map(q).join(",")];
   for (const o of salesBills) {
-    rows.push([new Date(o.paidAt).toLocaleString("th-TH"), o.table, o.total, o.discount || 0, o.net ?? netOf(o), methodLabel(o), o.billId || "",
+    rows.push([new Date(o.paidAt).toLocaleString("th-TH"), tlabel(o), o.total, o.discount || 0, o.net ?? netOf(o), methodLabel(o), o.billId || "",
       (o.items || []).map(i => `${i.name}${i.opts && i.opts.length ? "(" + i.opts.join("/") + ")" : ""}x${i.qty}`).join("; ")].map(q).join(","));
   }
   rows.push("", ["ค่าใช้จ่าย: วันที่", "หมวด", "จำนวนเงิน", "หมายเหตุ"].map(q).join(","));
