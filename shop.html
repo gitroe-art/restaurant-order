@@ -324,6 +324,7 @@ const money = n => (n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 }
 const netOf = o => Math.max(0, (o.total || 0) - (o.discount || 0));
 const nextOf = { new: "cooking", cooking: "ready", ready: "done" };
 const nextLabel = { new: "รับ/เริ่มทำ", cooking: "ทำเสร็จ", ready: "เสิร์ฟแล้ว" };
+let quietUntil = 0; // ช่วงที่ร้านสร้างออเดอร์แยกเอง ไม่ต้องเตือนเสียง
 let orders = [], menu = [], offOrders = null, offMenu = null, seen = null;
 
 B.onUser(u => {
@@ -354,7 +355,7 @@ async function handleUser(user) {
   seen = null;
   offOrders = watchOrders(list => {
     orders = list;
-    if (seen && list.some(o => !seen.has(o.id))) beep();
+    if (seen && Date.now() > quietUntil && list.some(o => !seen.has(o.id))) beep();
     seen = new Set(list.map(o => o.id));
     renderOrders();
   }, err => { alert("อ่านออเดอร์ไม่ได้ (ตรวจกฎ Firestore และอีเมลร้าน): " + err.code); });
@@ -373,6 +374,19 @@ function renderOrders() {
   }
 }
 
+// ย้ายโต๊ะ: ย้ายออเดอร์ที่ยังไม่ได้ชำระทั้งหมดของโต๊ะนี้ไปโต๊ะใหม่ (ลูกค้าเห็นเลขโต๊ะใหม่เอง)
+async function moveTable(o) {
+  const from = o.table;
+  const mine = orders.filter(x => x.table === from && !x.paid && x.status !== "cancelled");
+  const to = (prompt(`ย้ายโต๊ะ ${from} (${mine.length} ออเดอร์ที่ยังไม่ชำระ) ไปโต๊ะเลขที่:`) || "").trim().slice(0, 10);
+  if (!to) return;
+  if (to === from) return alert("เป็นโต๊ะเดียวกันอยู่แล้ว");
+  const busy = orders.some(x => x.table === to && !x.paid && x.status !== "cancelled");
+  if (busy && !confirm(`โต๊ะ ${to} มีออเดอร์ที่ยังไม่ชำระอยู่แล้ว ต้องการรวมเข้าโต๊ะ ${to} ใช่ไหม?`)) return;
+  try { await Promise.all(mine.map(x => updateOrder(x.id, { table: to }))); }
+  catch (e) { alert("ย้ายโต๊ะไม่ได้: " + (e.code || e.message)); }
+}
+
 function orderCard(o) {
   const d = h("div", { class: "ord" + (o.paid ? " paid" : "") });
   const top = h("div", { class: "top" }, h("span", { text: "โต๊ะ " + o.table }), h("span", { text: (o.total || 0).toLocaleString("th-TH") + " ฿" }));
@@ -384,15 +398,21 @@ function orderCard(o) {
   }
   const note = h("div");
   if (o.note) { note.style.cssText = "background:#fff3bf;padding:6px 8px;border-radius:6px;font-size:13px;margin:4px 0"; note.textContent = "หมายเหตุ: " + o.note; }
-  const t = h("small", { text: new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) + (o.paid ? ` · จ่ายแล้ว (${METHOD[o.paidMethod] || "ไม่ระบุ"})` : " · ยังไม่จ่าย") });
+  const t = h("small", { text: new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) + (o.paid ? ` · จ่ายแล้ว (${methodLabel(o)})` : " · ยังไม่จ่าย") });
   const acts = h("div", { class: "acts", style: "flex-wrap:wrap" });
   if (nextOf[o.status]) acts.append(h("button", { text: nextLabel[o.status], onclick: () => updateOrder(o.id, { status: nextOf[o.status] }) }));
+  if (!o.paid) acts.append(h("button", { class: "sec", text: "ย้ายโต๊ะ", onclick: () => moveTable(o) }));
   if (!o.paid) acts.append(h("button", { class: "sec", text: "ยกเลิกออเดอร์", onclick: () => { if (confirm(`ยกเลิกออเดอร์โต๊ะ ${o.table} (${(o.total || 0).toLocaleString("th-TH")} ฿) ?\nลูกค้าจะเห็นว่าออเดอร์ถูกยกเลิก`)) updateOrder(o.id, { status: "cancelled" }); } }));
   if (o.paid) {
     acts.append(h("button", { class: "sec", text: "ใบเสร็จ", onclick: () => printReceipt(o) }),
-      h("button", { class: "sec", text: "ยกเลิกรับเงิน", onclick: () => { if (confirm(`ยกเลิกการรับเงินโต๊ะ ${o.table} ?`)) updateOrder(o.id, { paid: false, paidAt: null, paidMethod: null, discount: 0, net: null, received: null, change: null }); } }));
+      h("button", { class: "sec", text: o.billId ? "ยกเลิกรับเงิน (ทั้งบิล)" : "ยกเลิกรับเงิน", onclick: () => {
+        const grp = o.billId ? orders.filter(x => x.paid && x.billId === o.billId) : [o];
+        if (confirm(`ยกเลิกการรับเงิน${grp.length > 1 ? `ทั้งบิล (${grp.length} ออเดอร์)` : ` โต๊ะ ${o.table}`} ?`))
+          grp.forEach(x => updateOrder(x.id, { paid: false, paidAt: null, paidMethod: null, discount: 0, net: null, received: null, change: null, billId: null, billLead: null, pays: null }));
+      } }));
   } else {
-    acts.append(h("button", { text: "รับเงิน", onclick: () => payDialog(o) }));
+    acts.append(h("button", { text: "รับเงิน", onclick: () => payDialog(o) }),
+      h("button", { class: "sec", text: "แยก/รวมบิล", onclick: () => billDialog(o.table) }));
   }
   d.append(top, ul, note, t, acts);
   return d;
@@ -628,20 +648,213 @@ function payDialog(o) {
   draw(); showSheet(true);
 }
 
-function printReceipt(o) {
+// ---------- แยกบิล / รวมบิลข้ามโต๊ะ ----------
+const methodLabel = o => o.paidMethod === "split" ? "หลายวิธี" : (METHOD[o.paidMethod] || "ไม่ระบุ");
+const r2 = n => Math.round(n * 100) / 100;
+
+function billDialog(startTable) {
+  const body = $("sheetBody");
+  const openOrders = () => orders.filter(x => !x.paid && x.status !== "cancelled");
+  const sel = {}; // "orderId:index" -> จำนวนที่เลือกเข้าบิลนี้
+  const key = (o, i) => o.id + ":" + i;
+  const tables = [];
+  const addTable = t => { tables.push(t); openOrders().filter(o => o.table === t).forEach(o => (o.items || []).forEach((it, i) => { sel[key(o, i)] = it.qty; })); };
+  addTable(startTable);
+  let discount = 0, people = 2;
+  const pays = [{ m: "cash", amt: null }];
+  const billOrders = () => openOrders().filter(o => tables.includes(o.table));
+  const lineAmt = (it, q) => it.price * q;
+  const selTotal = () => r2(billOrders().reduce((s, o) => s + (o.items || []).reduce((a, it, i) => a + lineAmt(it, Math.min(sel[key(o, i)] || 0, it.qty)), 0), 0));
+  const netV = () => Math.max(0, r2(selTotal() - discount));
+  const tender = l => (pays.length === 1 && l.amt == null) ? netV() : (Number(l.amt) || 0);
+  const summary = h("div", { class: "change" }), bigEl = h("div", { class: "big" });
+  const confirmBtn = h("button", { class: "pbtn", text: "ยืนยันรับเงิน", style: "flex:1;padding:14px" });
+  const msg = h("div", { class: "msg" });
+
+  const calc = () => {
+    const net = netV(), tot = selTotal();
+    const tend = pays.reduce((s, l) => s + tender(l), 0);
+    const cashT = pays.filter(l => l.m === "cash").reduce((s, l) => s + tender(l), 0);
+    const nonCash = r2(tend - cashT), over = r2(tend - net);
+    let ok = tot > 0, text;
+    if (tot <= 0) text = "ยังไม่ได้เลือกรายการ";
+    else if (nonCash > net) { ok = false; text = "ยอดที่ไม่ใช่เงินสดเกินยอดสุทธิ"; }
+    else if (over < 0) { ok = false; text = `ยังขาด ${money(-over)} บาท`; }
+    else if (over > cashT) { ok = false; text = "เงินทอนต้องมาจากเงินสด — ลดยอดที่รับมา"; }
+    else text = over > 0 ? `เงินทอน ${money(over)} บาท` : "ครบพอดี";
+    return { net, tot, tend, cashT, nonCash, over, ok, text };
+  };
+  const update = () => {
+    const c = calc();
+    bigEl.textContent = `ยอดสุทธิ ${money(c.net)} บาท (เลือก ${money(c.tot)} − ส่วนลด ${money(discount)})`;
+    summary.className = "change" + (c.ok ? "" : " bad");
+    summary.textContent = c.text;
+    confirmBtn.disabled = !c.ok;
+  };
+
+  const draw = () => {
+    body.textContent = "";
+    body.append(h("h3", { text: "คิดเงิน / แยกบิล / รวมบิล" }));
+    // โต๊ะในบิลนี้
+    const chips = h("div", { class: "chips" });
+    tables.forEach((t, idx) => chips.append(h("button", { text: `โต๊ะ ${t}${idx ? " ✕" : ""}`, onclick: () => {
+      if (!idx) return;
+      tables.splice(idx, 1); Object.keys(sel).forEach(k => { if (!billOrders().some(o => k.startsWith(o.id + ":"))) delete sel[k]; }); draw();
+    } })));
+    body.append(chips);
+    const others = [...new Set(openOrders().map(o => o.table))].filter(t => !tables.includes(t));
+    if (others.length) {
+      const s = h("select", { class: "in", style: "flex:1" }, h("option", { value: "", text: "รวมโต๊ะอื่นเข้าบิลนี้..." }), ...others.map(t => h("option", { value: t, text: `โต๊ะ ${t}` })));
+      s.onchange = () => { if (s.value) { addTable(s.value); draw(); } };
+      body.append(h("div", { class: "crow", style: "margin:6px 0" }, s));
+    }
+    body.append(h("div", { class: "toolbar", style: "margin:6px 0" },
+      h("button", { class: "sbtn", text: "เลือกทั้งหมด", onclick: () => { billOrders().forEach(o => (o.items || []).forEach((it, i) => { sel[key(o, i)] = it.qty; })); draw(); } }),
+      h("button", { class: "sbtn", text: "ล้างที่เลือก", onclick: () => { Object.keys(sel).forEach(k => { sel[k] = 0; }); draw(); } })));
+    // รายการ
+    for (const o of billOrders()) {
+      body.append(h("div", { text: `โต๊ะ ${o.table} · ${new Date(o.createdAtMs).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} · ${STATUS[o.status] || o.status}`, style: "font-weight:700;font-size:13px;margin:10px 0 2px;color:#555" }));
+      (o.items || []).forEach((it, i) => {
+        const k = key(o, i), q = Math.min(sel[k] || 0, it.qty);
+        const qEl = h("b", { text: `${q}/${it.qty}`, style: "min-width:44px;text-align:center" });
+        const step = d => () => { sel[k] = Math.max(0, Math.min(it.qty, (sel[k] || 0) + d)); draw(); };
+        body.append(h("div", { style: "display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #eee" },
+          h("div", { style: "flex:1;font-size:14px" }, h("div", { text: it.name }),
+            h("small", { text: `${money(it.price)} ฿${it.opts && it.opts.length ? " · " + it.opts.join(", ") : ""}`, style: "color:#777" })),
+          h("button", { class: "sbtn", text: "−", onclick: step(-1) }), qEl, h("button", { class: "sbtn", text: "+", onclick: step(1) })));
+      });
+    }
+    // หารเท่า
+    const per = h("span", { style: "font-size:13px;color:#555" });
+    const pin = h("input", { class: "in", type: "number", min: "2", max: "20", value: String(people), style: "width:70px" });
+    const showPer = () => { people = Math.max(2, Math.min(20, Math.floor(Number(pin.value)) || 2)); per.textContent = `คนละ ${money(Math.ceil(netV() / people * 100) / 100)} ฿`; };
+    pin.oninput = showPer; showPer();
+    body.append(h("label", { class: "f", text: "หารเท่ากัน (จำนวนคน)" }),
+      h("div", { class: "crow", style: "align-items:center;gap:8px" }, pin, per,
+        h("button", { class: "sbtn", text: "สร้างช่องชำระตามจำนวนคน", onclick: () => {
+          showPer(); const n = netV(); if (n <= 0) return;
+          const each = Math.floor(n / people * 100) / 100;
+          pays.length = 0;
+          for (let j = 0; j < people; j++) pays.push({ m: "cash", amt: j === people - 1 ? r2(n - each * (people - 1)) : each });
+          draw();
+        } })));
+    // ส่วนลด
+    const disc = h("input", { class: "in", type: "number", min: "0", placeholder: "0", value: discount ? String(discount) : "" });
+    disc.oninput = () => { discount = Math.min(Math.max(Number(disc.value) || 0, 0), selTotal()); update(); };
+    body.append(h("label", { class: "f", text: "ส่วนลด (บาท)" }), disc, bigEl);
+    // ชำระเงิน
+    body.append(h("label", { class: "f", text: "ชำระเงิน (เพิ่มได้หลายวิธี/หลายคน)" }));
+    pays.forEach((l, idx) => {
+      const ms = h("select", { class: "in" }, ...Object.entries(METHOD).map(([k, v]) => h("option", { value: k, text: v, selected: k === l.m })));
+      ms.onchange = () => { l.m = ms.value; update(); };
+      const amt = h("input", { class: "in", type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: pays.length === 1 ? "พอดี (ใส่เมื่อรับเงินสดเกิน)" : "จำนวนเงิน", value: l.amt != null ? String(l.amt) : "" });
+      amt.oninput = () => { l.amt = amt.value === "" ? null : Number(amt.value) || 0; update(); };
+      const fit = h("button", { class: "sbtn", text: "พอดี", onclick: () => {
+        const others2 = pays.reduce((s, x, j) => s + (j === idx ? 0 : tender(x)), 0);
+        l.amt = Math.max(0, r2(netV() - others2)); draw();
+      } });
+      const row = h("div", { class: "crow", style: "gap:6px;margin:4px 0" }, ms, amt, fit);
+      if (pays.length > 1) row.append(h("button", { class: "sbtn danger", text: "✕", onclick: () => { pays.splice(idx, 1); draw(); } }));
+      body.append(row);
+    });
+    body.append(h("button", { class: "sbtn", text: "+ เพิ่มช่องชำระ", onclick: () => { pays.push({ m: "cash", amt: 0 }); draw(); } }), summary, msg,
+      h("div", { class: "toolbar", style: "margin-top:8px" }, confirmBtn, h("button", { class: "sbtn", text: "ยกเลิก", onclick: () => showSheet(false) })));
+    update();
+  };
+
+  confirmBtn.onclick = async () => {
+    const c = calc(); if (!c.ok) return;
+    msg.textContent = "";
+    // 1) แบ่งรายการที่เลือกออกเป็นส่วน ๆ ตามออเดอร์
+    const parts = [];
+    for (const o of billOrders()) {
+      const items = o.items || [];
+      const chosen = items.map((it, i) => ({ it, q: Math.min(sel[key(o, i)] || 0, it.qty) }));
+      if (!chosen.some(x => x.q > 0)) continue;
+      const whole = chosen.every(x => x.q === x.it.qty);
+      const picked = chosen.filter(x => x.q > 0).map(x => ({ ...x.it, qty: x.q }));
+      const total = whole ? o.total : r2(picked.reduce((s, x) => s + x.price * x.qty, 0));
+      const rest = chosen.filter(x => x.q < x.it.qty).map(x => ({ ...x.it, qty: x.it.qty - x.q }));
+      parts.push({ o, whole, picked, total, rest, restTotal: whole ? 0 : r2((o.total || 0) - total) });
+    }
+    const T = parts.reduce((s, p) => s + p.total, 0);
+    let left = discount;
+    parts.forEach((p, i) => { p.disc = i === parts.length - 1 ? r2(left) : r2(discount * p.total / T); left = r2(left - p.disc); p.net = r2(p.total - p.disc); });
+    const now = Date.now(), billId = "b" + now.toString(36) + Math.random().toString(36).slice(2, 6);
+    const merged = {};
+    pays.forEach(l => { if (l.m !== "cash") merged[l.m] = r2((merged[l.m] || 0) + tender(l)); });
+    if (c.net - c.nonCash > 0) merged.cash = r2(c.net - c.nonCash);
+    const payList = Object.entries(merged).map(([m, amt]) => ({ m, amt }));
+    const method = payList.length > 1 ? "split" : (payList[0] ? payList[0].m : "other");
+    const fields = (p, lead) => ({
+      paid: true, paidAt: now, paidMethod: method, discount: p.disc, net: p.net, billId,
+      ...(lead ? { billLead: true, pays: payList, received: c.tend, change: c.over } : {}),
+    });
+    confirmBtn.disabled = true; confirmBtn.textContent = "กำลังบันทึก...";
+    quietUntil = Date.now() + 8000;
+    try {
+      // สร้างออเดอร์ที่แยกออกมาก่อน แล้วค่อยลดรายการในออเดอร์เดิม (ถ้าพลาดกลางทาง ยอดเงินไม่หาย)
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (p.whole) continue;
+        await B.addOrder(shopId, { table: p.o.table, items: p.picked, note: p.o.note || "", total: p.total, status: p.o.status, splitFrom: p.o.id, ...fields(p, i === 0), paid: true });
+        await updateOrder(p.o.id, { items: p.rest, total: p.restTotal });
+      }
+      for (let i = 0; i < parts.length; i++) if (parts[i].whole) await updateOrder(parts[i].o.id, fields(parts[i], i === 0));
+    } catch (e) {
+      msg.textContent = "บันทึกไม่ได้: " + (e.code || e.message) + " — ตรวจรายการบนบอร์ดก่อนกดซ้ำ";
+      confirmBtn.disabled = false; confirmBtn.textContent = "ยืนยันรับเงิน"; return;
+    }
+    const b = { tables: [...new Set(parts.map(p => p.o.table))], items: parts.flatMap(p => p.picked), total: T, discount, net: c.net, pays: payList, received: c.tend, change: c.over, paidAt: now };
+    const remain = openOrders().some(o => tables.includes(o.table) && !parts.some(p => p.o.id === o.id && p.whole)); // ยังมีรายการค้าง
+    body.textContent = "";
+    body.append(h("h3", { text: "รับเงินเรียบร้อย" }), h("div", { class: "big", text: `${money(c.net)} บาท · ${payList.map(p => `${METHOD[p.m]} ${money(p.amt)}`).join(" + ") || "ไม่มียอดชำระ"}` }));
+    if (c.over > 0) body.append(h("div", { class: "change", text: `เงินทอน ${money(c.over)} บาท` }));
+    if (remain) body.append(h("p", { text: "ยังมีรายการที่ยังไม่ได้ชำระในโต๊ะนี้ — กด “คิดเงินบิลถัดไป” เพื่อรับเงินส่วนที่เหลือ", style: "color:#777;font-size:14px" }));
+    body.append(h("div", { class: "toolbar" }, h("button", { class: "pbtn", text: "พิมพ์ใบเสร็จ", onclick: () => printBill(b) }),
+      remain ? h("button", { class: "sbtn", text: "คิดเงินบิลถัดไป", onclick: () => billDialog(startTable) }) : "",
+      h("button", { class: "sbtn", text: "ปิด", onclick: () => showSheet(false) })));
+  };
+  draw(); showSheet(true);
+}
+
+// ใบเสร็จของบิลที่ชำระแล้ว (รวมทุกออเดอร์ที่อยู่ในบิลเดียวกัน)
+function billOf(o) {
+  let g = o.billId ? orders.filter(x => x.paid && x.billId === o.billId) : [o];
+  if (!g.some(x => x.id === o.id)) g = [o];
+  const lead = g.find(x => x.pays) || null;
+  const net = g.reduce((s, x) => s + (x.net ?? netOf(x)), 0);
+  const items = {};
+  for (const x of g) for (const i of x.items || []) {
+    const k = i.name + "|" + (i.opts || []).join("/") + "|" + i.price;
+    (items[k] = items[k] || { ...i, qty: 0 }).qty += i.qty;
+  }
+  const cash = o.paidMethod === "cash" && !o.billId;
+  return {
+    tables: [...new Set(g.map(x => x.table))], items: Object.values(items),
+    total: g.reduce((s, x) => s + (x.total || 0), 0), discount: g.reduce((s, x) => s + (x.discount || 0), 0), net,
+    pays: lead ? lead.pays : [{ m: o.paidMethod, amt: net }],
+    received: lead ? lead.received : (cash ? o.received : null), change: lead ? lead.change : (cash ? o.change : 0), paidAt: o.paidAt,
+  };
+}
+
+function printReceipt(o) { printBill(billOf(o)); }
+
+function printBill(b) {
   const r = $("receipt");
   r.textContent = "";
-  const line = (a, b) => h("div", { class: "r" }, h("span", { text: a }), h("span", { text: b }));
+  const line = (a, c) => h("div", { class: "r" }, h("span", { text: a }), h("span", { text: c }));
   r.append(h("div", { text: SHOP.name, style: "text-align:center;font-weight:bold" }),
-    h("div", { text: `โต๊ะ ${o.table} · ${new Date(o.paidAt || Date.now()).toLocaleString("th-TH")}`, style: "text-align:center" }), h("hr"));
-  for (const i of o.items || []) {
+    h("div", { text: `โต๊ะ ${b.tables.join(", ")} · ${new Date(b.paidAt || Date.now()).toLocaleString("th-TH")}`, style: "text-align:center" }), h("hr"));
+  for (const i of b.items) {
     r.append(line(`${i.name} ×${i.qty}`, money(i.price * i.qty)));
     if (i.opts && i.opts.length) r.append(h("div", { text: "  " + i.opts.join(", "), style: "font-size:11px" }));
   }
-  r.append(h("hr"), line("รวม", money(o.total)));
-  if (o.discount) r.append(line("ส่วนลด", "-" + money(o.discount)));
-  r.append(line("สุทธิ", money(o.net ?? netOf(o))), line("ชำระโดย", METHOD[o.paidMethod] || "-"));
-  if (o.paidMethod === "cash") r.append(line("รับเงิน", money(o.received)), line("เงินทอน", money(o.change)));
+  r.append(h("hr"), line("รวม", money(b.total)));
+  if (b.discount) r.append(line("ส่วนลด", "-" + money(b.discount)));
+  r.append(line("สุทธิ", money(b.net)));
+  for (const p of b.pays || []) r.append(line(METHOD[p.m] || "ชำระ", money(p.amt)));
+  if (b.received != null && (b.pays || []).some(p => p.m === "cash")) r.append(line("รับเงิน", money(b.received)), line("เงินทอน", money(b.change)));
   r.append(h("hr"), h("div", { text: "ขอบคุณที่ใช้บริการ", style: "text-align:center" }));
   window.print();
 }
@@ -695,12 +908,20 @@ async function loadSales() {
   out.remove();
 
   const netB = o => o.net ?? netOf(o);
+  // บิล = กลุ่มออเดอร์ที่ชำระพร้อมกัน (billId เดียวกัน) ; บิลเก่าที่ไม่มี billId นับเป็น 1 บิลต่อ 1 ออเดอร์
+  const groups = {};
+  for (const o of bills) {
+    const g = (groups[o.billId || o.id] = groups[o.billId || o.id] || { net: 0, pays: [] });
+    g.net += netB(o);
+    if (o.pays) g.pays.push(...o.pays); else if (!o.billId) g.pays.push({ m: o.paidMethod, amt: netB(o) });
+  }
+  const nBills = Object.keys(groups).length;
   const sum = bills.reduce((s, o) => s + netB(o), 0);
   const disc = bills.reduce((s, o) => s + (o.discount || 0), 0);
   const kpi = (l, v) => h("div", { class: "kpi" }, h("small", { text: l }), h("b", { text: v }));
   root.append(h("div", { class: "cards" },
-    kpi("ยอดขายสุทธิ", money(sum) + " ฿"), kpi("จำนวนบิล", String(bills.length)),
-    kpi("เฉลี่ยต่อบิล", money(bills.length ? sum / bills.length : 0) + " ฿"), kpi("ส่วนลดรวม", money(disc) + " ฿")));
+    kpi("ยอดขายสุทธิ", money(sum) + " ฿"), kpi("จำนวนบิล", String(nBills)),
+    kpi("เฉลี่ยต่อบิล", money(nBills ? sum / nBills : 0) + " ฿"), kpi("ส่วนลดรวม", money(disc) + " ฿")));
 
   // ค่าใช้จ่ายและกำไรโดยประมาณ
   const expSum = exps.reduce((s, e) => s + (e.amount || 0), 0), profit = sum - expSum;
@@ -710,11 +931,13 @@ async function loadSales() {
 
   const byMethod = {}, byHour = {}, byDay = {}, byItem = {};
   for (const o of bills) {
-    const m = METHOD[o.paidMethod] || "ไม่ระบุ";
-    (byMethod[m] = byMethod[m] || [0, 0]); byMethod[m][0] += netB(o); byMethod[m][1]++;
     const hr = new Date(o.paidAt).getHours(); byHour[hr] = (byHour[hr] || 0) + netB(o);
     const dk = dayKey(o.paidAt); byDay[dk] = (byDay[dk] || 0) + netB(o);
     for (const i of o.items || []) { const x = (byItem[i.name] = byItem[i.name] || [0, 0]); x[0] += i.qty; x[1] += i.price * i.qty; }
+  }
+  for (const g of Object.values(groups)) for (const p of g.pays) {
+    const m = METHOD[p.m] || "ไม่ระบุ";
+    (byMethod[m] = byMethod[m] || [0, 0]); byMethod[m][0] += p.amt; byMethod[m][1]++;
   }
   const panel = (t, el) => h("div", { class: "panel" }, h("h3", { text: t }), el);
   const fm = v => money(v) + " ฿";
@@ -768,9 +991,9 @@ function expensePanel(exps) {
 
 function exportCSV() {
   const q = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
-  const rows = [["วันเวลาชำระ", "โต๊ะ", "ยอดอาหาร", "ส่วนลด", "สุทธิ", "วิธีชำระ", "รายการ"].map(q).join(",")];
+  const rows = [["วันเวลาชำระ", "โต๊ะ", "ยอดอาหาร", "ส่วนลด", "สุทธิ", "วิธีชำระ", "รหัสบิล", "รายการ"].map(q).join(",")];
   for (const o of salesBills) {
-    rows.push([new Date(o.paidAt).toLocaleString("th-TH"), o.table, o.total, o.discount || 0, o.net ?? netOf(o), METHOD[o.paidMethod] || "",
+    rows.push([new Date(o.paidAt).toLocaleString("th-TH"), o.table, o.total, o.discount || 0, o.net ?? netOf(o), methodLabel(o), o.billId || "",
       (o.items || []).map(i => `${i.name}${i.opts && i.opts.length ? "(" + i.opts.join("/") + ")" : ""}x${i.qty}`).join("; ")].map(q).join(","));
   }
   rows.push("", ["ค่าใช้จ่าย: วันที่", "หมวด", "จำนวนเงิน", "หมายเหตุ"].map(q).join(","));
