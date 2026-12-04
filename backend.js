@@ -24,6 +24,7 @@ const sub = (key, f) => { const s = { key, f }; subs.add(s); f(); return () => s
 window.addEventListener("storage", e => emit(e.key));
 const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const jset = (k, v) => { localStorage.setItem(k, JSON.stringify(v)); emit(k); };
+const DEMO_ADMIN = "admin@demo.com";
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 const demo = {
@@ -41,7 +42,13 @@ const demo = {
     jset("demoSession", { uid, email });
   },
   async login(email, pw) {
-    const u = jget("demoUsers", {})[email.trim().toLowerCase()];
+    const em = email.trim().toLowerCase();
+    // บัญชีแอดมินสำหรับทดลองในโหมดจำลองเท่านั้น: admin@demo.com / admin1234
+    if (em === DEMO_ADMIN && pw === "admin1234") {
+      const users = jget("demoUsers", {});
+      if (!users[em]) { users[em] = { pw, uid: "demoadmin" }; jset("demoUsers", users); }
+    }
+    const u = jget("demoUsers", {})[em];
     if (!u || u.pw !== pw) throw err("auth/invalid-credential");
     jset("demoSession", { uid: u.uid, email: email.trim().toLowerCase() });
   },
@@ -56,6 +63,16 @@ const demo = {
     all[uid] = { ...all[uid], ...data };
     jset("demoShops", all);
   },
+
+  // แอดมิน (โหมดจำลอง: อีเมล admin@demo.com เท่านั้น)
+  async isAdmin() { const s = jget("demoSession", null); return !!s && s.email === DEMO_ADMIN; },
+  async listShops() { return Object.entries(jget("demoShops", {})).map(([id, d]) => ({ id, ...d })); },
+  async setShopStatus(id, status) { await demo.saveShop(id, { status }); },
+  async listOrders(shop, n = 20) {
+    return Object.entries(jget("demoOrders:" + shop, {})).map(([id, d]) => norm(id, d))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, n);
+  },
+  async listMenu(shop) { return jget("demoMenu:" + shop, []); },
 
   // ออเดอร์
   async addOrder(shop, data) {
@@ -147,6 +164,30 @@ const real = {
     await f.setDoc(f.doc(db, "shops", uid), clean(data), { merge: true });
   },
 
+  async isAdmin(uid) {
+    try { const { f, db } = await fb(); return (await f.getDoc(f.doc(db, "admins", uid))).exists(); }
+    catch { return false; }
+  },
+  async listShops() {
+    const { f, db } = await fb();
+    const s = await f.getDocs(f.collection(db, "shops"));
+    return s.docs.map(d => ({ id: d.id, ...d.data() }));
+  },
+  async setShopStatus(id, status) {
+    const { f, db } = await fb();
+    await f.updateDoc(f.doc(db, "shops", id), { status });
+  },
+  async listOrders(shop, n = 20) {
+    const { f, db } = await fb();
+    const s = await f.getDocs(f.query(col(f, db, shop, "orders"), f.orderBy("createdAt", "desc"), f.limit(n)));
+    return s.docs.map(d => norm(d.id, d.data({ serverTimestamps: "estimate" })));
+  },
+  async listMenu(shop) {
+    const { f, db } = await fb();
+    const s = await f.getDocs(col(f, db, shop, "menu"));
+    return s.docs.map(d => ({ ...d.data(), id: d.id }));
+  },
+
   async addOrder(shop, data) {
     const { f, db } = await fb();
     const ref = await f.addDoc(col(f, db, shop, "orders"), { ...data, createdAt: f.serverTimestamp() });
@@ -195,6 +236,7 @@ const real = {
 
 export const {
   register, login, logout, resetPassword, onUser, getShop, saveShop,
+  isAdmin, listShops, setShopStatus, listOrders, listMenu,
   addOrder, watchOrder, watchOrders, updateOrder, fetchPaid,
   watchMenu, saveMenuItem, deleteMenuItem, seedMenu,
 } = DEMO ? demo : real;

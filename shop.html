@@ -322,6 +322,7 @@ async function handleUser(user) {
   try { shop = await B.getShop(shopId); }
   catch (e) { showAuth("login"); $("err").textContent = "โหลดข้อมูลร้านไม่ได้: " + authMsg(e); return; }
   if (!shop) { showAuth("setup"); return; }
+  if (shop.status === "suspended") { await B.logout(); showAuth("login"); $("err").textContent = "ร้านนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ"; return; }
   SHOP = shop;
   setTitle();
   $("login").classList.add("hide");

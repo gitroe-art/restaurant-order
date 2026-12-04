@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>หลังบ้านแอดมิน</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif;background:#f3f1ec;color:#222}
+button{font:inherit;cursor:pointer}
+.hide{display:none!important}
+header{background:#1f2937;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header h1{margin:0;font-size:17px}
+.hbtn{background:#374151;color:#fff;border:0;border-radius:8px;padding:8px 12px}.hbtn.on{background:#d9480f}
+#login{max-width:340px;margin:60px auto;background:#fff;padding:20px;border-radius:12px}
+#login input{width:100%;padding:10px;margin:6px 0;border:1px solid #ccc;border-radius:8px;font-size:16px}
+#login button{width:100%;padding:12px;border:0;border-radius:8px;background:#1f2937;color:#fff;margin-top:8px}
+#login button:disabled{background:#999}
+#err{color:#c92a2a;font-size:14px;min-height:18px}
+main{max-width:1000px;margin:0 auto;padding:12px}
+.rng{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.rng button{padding:8px 12px;border:1px solid #ccc;border-radius:16px;background:#fff}.rng button.on{background:#d9480f;color:#fff;border-color:#d9480f}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+.kpi{background:#fff;border-radius:12px;padding:12px}.kpi small{color:#777;display:block}.kpi b{font-size:22px}
+.panel{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;overflow-x:auto}
+.panel h3{margin:0 0 10px;font-size:15px}
+.bar2{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:14px}
+.bar2 .lb{width:130px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar2 .tr{flex:1;background:#f1f3f5;border-radius:4px;height:14px}.bar2 .fl{background:#d9480f;height:14px;border-radius:4px;min-width:1px}
+.bar2 .vl{width:130px;text-align:right;flex:none}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
+th{color:#777;font-weight:500}td.n,th.n{text-align:right}
+.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#ebfbee;color:#2b8a3e}.tag.off{background:#fff5f5;color:#c92a2a}
+.sbtn{background:#e9ecef;color:#333;border:0;border-radius:8px;padding:6px 10px;font-size:13px}.sbtn.danger{color:#c92a2a}
+.pbtn{background:#d9480f;color:#fff;border:0;border-radius:8px;padding:9px 14px}
+.in{padding:9px;border:1px solid #ccc;border-radius:8px;font:inherit}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-start;justify-content:center;overflow:auto}
+#sheetBody{background:#fff;width:100%;max-width:720px;margin:20px 10px;border-radius:14px;padding:16px}
+#sheetBody h3{margin:0 0 8px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;font-size:14px;margin:8px 0}.kv span:nth-child(odd){color:#777}
+.mut{color:#888;font-size:13px}
+</style>
+</head>
+<body>
+<div id="login" class="hide">
+  <h2 style="margin-top:0">หลังบ้านแอดมิน</h2>
+  <p id="demoHint" class="hide" style="color:#777;font-size:13px;margin:0 0 6px">โหมดจำลอง: ใช้ admin@demo.com / admin1234</p>
+  <input id="email" type="email" placeholder="อีเมลแอดมิน" autocomplete="username">
+  <input id="pw" type="password" placeholder="รหัสผ่าน" autocomplete="current-password">
+  <div id="err"></div>
+  <button id="loginBtn">เข้าสู่ระบบ</button>
+</div>
+
+<div id="app" class="hide">
+  <header><h1>หลังบ้านแอดมิน<span id="demoTag"></span></h1>
+    <div>
+      <button class="hbtn on" id="tabOverview">ภาพรวม</button>
+      <button class="hbtn" id="tabShops">ร้านค้า</button>
+      <button class="hbtn" id="outBtn">ออก</button>
+    </div>
+  </header>
+  <main>
+    <div class="rng" id="rng"></div>
+    <div id="status" class="mut"></div>
+    <div id="overview"></div>
+    <div id="shops" class="hide"></div>
+  </main>
+</div>
+<div id="sheet" class="hide"><div id="sheetBody"></div></div>
+
+<script type="module">
+import * as B from "./backend.js";
+const { DEMO } = B;
+const $ = id => document.getElementById(id);
+const h = (t, a = {}, ...c) => {
+  const e = document.createElement(t);
+  for (const k in a) {
+    if (k === "class") e.className = a[k];
+    else if (k === "text") e.textContent = a[k];
+    else if (k.startsWith("on") || k === "value" || k === "disabled") e[k] = a[k];
+    else e.setAttribute(k, a[k]);
+  }
+  e.append(...c);
+  return e;
+};
+const money = n => (n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+const METHOD = { cash: "เงินสด", promptpay: "พร้อมเพย์", card: "บัตร", other: "อื่น ๆ" };
+const netOf = o => o.net ?? Math.max(0, (o.total || 0) - (o.discount || 0));
+const dateTh = ms => ms ? new Date(ms).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" }) : "-";
+const AUTH_ERR = {
+  "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง", "auth/wrong-password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
+  "auth/user-not-found": "อีเมลหรือรหัสผ่านไม่ถูกต้อง", "auth/invalid-email": "รูปแบบอีเมลไม่ถูกต้อง",
+  "auth/too-many-requests": "ลองผิดหลายครั้งเกินไป กรุณารอสักครู่", "auth/network-request-failed": "เชื่อมต่ออินเทอร์เน็ตไม่ได้",
+};
+
+if (DEMO) { $("demoHint").classList.remove("hide"); $("demoTag").textContent = " (โหมดจำลอง)"; }
+
+// ---------- เข้าสู่ระบบ (ต้องเป็นแอดมินเท่านั้น) ----------
+let adminUser = null;
+function showLogin() { $("login").classList.remove("hide"); $("app").classList.add("hide"); }
+$("loginBtn").onclick = async () => {
+  $("err").textContent = "";
+  $("loginBtn").disabled = true;
+  try { await B.login($("email").value, $("pw").value); }
+  catch (e) { $("err").textContent = AUTH_ERR[e.code] || "เข้าสู่ระบบไม่ได้: " + (e.code || e.message); }
+  $("loginBtn").disabled = false;
+};
+["email", "pw"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); }));
+$("outBtn").onclick = () => B.logout();
+
+B.onUser(async u => {
+  if (!u) { adminUser = null; showLogin(); return; }
+  if (!(await B.isAdmin(u.uid))) {
+    showLogin();
+    $("err").textContent = "บัญชีนี้ไม่มีสิทธิ์แอดมิน";
+    await B.logout();
+    return;
+  }
+  adminUser = u;
+  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  renderRange(); loadAll();
+});
+
+// ---------- แท็บ ----------
+function tab(n) {
+  $("overview").classList.toggle("hide", n !== "overview");
+  $("shops").classList.toggle("hide", n !== "shops");
+  $("tabOverview").classList.toggle("on", n === "overview");
+  $("tabShops").classList.toggle("on", n === "shops");
+}
+$("tabOverview").onclick = () => tab("overview");
+$("tabShops").onclick = () => tab("shops");
+
+// ---------- ช่วงเวลา + โหลดข้อมูล ----------
+let range = "7d", shops = [], stats = new Map(), loadToken = 0, search = "";
+const RANGES = { today: "วันนี้", "7d": "7 วันล่าสุด", month: "เดือนนี้", all: "ทั้งหมด" };
+function rangeMs() {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const s = d0.getTime(), day = 86400000;
+  if (range === "today") return [s, s + day];
+  if (range === "month") return [new Date(d0.getFullYear(), d0.getMonth(), 1).getTime(), s + day];
+  if (range === "all") return [0, s + day];
+  return [s - 6 * day, s + day];
+}
+function renderRange() {
+  const box = $("rng"); box.textContent = "";
+  box.append(h("span", { text: "ช่วงเวลายอดขาย:", class: "mut" }));
+  Object.entries(RANGES).forEach(([k, v]) => box.append(h("button", { class: k === range ? "on" : "", text: v, onclick: () => { range = k; renderRange(); loadAll(); } })));
+  box.append(h("button", { text: "รีเฟรช", onclick: () => loadAll() }));
+}
+
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
+
+async function loadAll() {
+  const tok = ++loadToken;
+  $("status").textContent = "กำลังโหลดรายชื่อร้าน...";
+  try { shops = await B.listShops(); }
+  catch (e) { $("status").textContent = "โหลดรายชื่อร้านไม่ได้: " + (e.code || e.message); return; }
+  if (tok !== loadToken) return;
+  stats = new Map();
+  const [from, to] = rangeMs();
+  let done = 0;
+  await pool(shops, 8, async s => {
+    try {
+      const bills = await B.fetchPaid(s.id, from, to);
+      const st = { sales: 0, bills: bills.length, methods: {} };
+      for (const o of bills) {
+        const n = netOf(o); st.sales += n;
+        const m = METHOD[o.paidMethod] || "ไม่ระบุ"; st.methods[m] = (st.methods[m] || 0) + n;
+      }
+      stats.set(s.id, st);
+    } catch (e) { stats.set(s.id, { sales: 0, bills: 0, methods: {}, error: e.code || e.message }); }
+    done++;
+    if (tok === loadToken) $("status").textContent = `กำลังโหลดยอดขาย ${done}/${shops.length} ร้าน...`;
+  });
+  if (tok !== loadToken) return;
+  const failed = [...stats.values()].filter(x => x.error).length;
+  $("status").textContent = `ร้านทั้งหมด ${shops.length} ร้าน${failed ? ` (โหลดยอดไม่ได้ ${failed} ร้าน)` : ""} · อัปเดต ${new Date().toLocaleTimeString("th-TH")}`;
+  renderOverview(); renderShops();
+}
+
+const stOf = s => stats.get(s.id) || { sales: 0, bills: 0, methods: {} };
+const suspended = s => s.status === "suspended";
+
+function bars(entries, fmtV) {
+  const box = h("div");
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  if (!entries.length) box.append(h("p", { text: "ยังไม่มีข้อมูล", class: "mut", style: "margin:0" }));
+  for (const [lb, v, extra] of entries) {
+    box.append(h("div", { class: "bar2" }, h("div", { class: "lb", text: lb, title: lb }),
+      h("div", { class: "tr" }, h("div", { class: "fl", style: `width:${(v / max) * 100}%` })),
+      h("div", { class: "vl", text: fmtV(v) + (extra ? ` (${extra})` : "") })));
+  }
+  return box;
+}
+
+// ---------- ภาพรวม ----------
+function renderOverview() {
+  const root = $("overview"); root.textContent = "";
+  const all = shops.map(s => ({ s, st: stOf(s) }));
+  const sales = all.reduce((a, x) => a + x.st.sales, 0), bills = all.reduce((a, x) => a + x.st.bills, 0);
+  const weekAgo = Date.now() - 7 * 86400000;
+  const kpi = (l, v) => h("div", { class: "kpi" }, h("small", { text: l }), h("b", { text: v }));
+  root.append(h("div", { class: "cards" },
+    kpi("ร้านทั้งหมด", String(shops.length)),
+    kpi("ร้านที่มียอดในช่วงนี้", String(all.filter(x => x.st.bills > 0).length)),
+    kpi("สมัครใหม่ 7 วัน", String(shops.filter(s => s.createdAt >= weekAgo).length)),
+    kpi("ถูกระงับ", String(shops.filter(suspended).length)),
+    kpi("ยอดขายรวมทุกร้าน", money(sales) + " ฿"),
+    kpi("จำนวนบิลรวม", String(bills))));
+  const panel = (t, el) => h("div", { class: "panel" }, h("h3", { text: t }), el);
+  root.append(panel(`ร้านยอดขายสูงสุด (${RANGES[range]})`, bars(
+    all.filter(x => x.st.sales > 0).sort((a, b) => b.st.sales - a.st.sales).slice(0, 10).map(x => [x.s.name || x.s.id, x.st.sales, x.st.bills + " บิล"]), v => money(v) + " ฿")));
+  const methods = {};
+  all.forEach(x => Object.entries(x.st.methods).forEach(([k, v]) => { methods[k] = (methods[k] || 0) + v; }));
+  root.append(panel("แยกตามวิธีชำระเงิน (ทุกร้าน)", bars(Object.entries(methods).sort((a, b) => b[1] - a[1]), v => money(v) + " ฿")));
+}
+
+// ---------- รายชื่อร้าน ----------
+function renderShops() {
+  const root = $("shops"); root.textContent = "";
+  const q = h("input", { class: "in", placeholder: "ค้นหาชื่อร้าน / เบอร์ / รหัสร้าน", value: search, style: "flex:1;min-width:200px" });
+  q.oninput = () => { search = q.value; fill(); };
+  root.append(h("div", { class: "bar" }, q, h("button", { class: "sbtn", text: "ดาวน์โหลด CSV", onclick: exportCSV })));
+  const panel = h("div", { class: "panel" });
+  root.append(panel);
+  const fill = () => {
+    panel.textContent = "";
+    const term = search.trim().toLowerCase();
+    const rows = shops.filter(s => !term || [s.name, s.phone, s.id].some(x => (x || "").toLowerCase().includes(term)))
+      .sort((a, b) => stOf(b).sales - stOf(a).sales || (b.createdAt || 0) - (a.createdAt || 0));
+    if (!rows.length) { panel.append(h("p", { text: "ไม่พบร้าน", class: "mut", style: "margin:0" })); return; }
+    const head = h("tr", {}, ...["ชื่อร้าน", "เบอร์พร้อมเพย์", "สมัครเมื่อ"].map(t => h("th", { text: t })),
+      h("th", { class: "n", text: "บิล" }), h("th", { class: "n", text: "ยอดขาย" }), h("th", { text: "สถานะ" }), h("th", { text: "" }));
+    const body = rows.map(s => {
+      const st = stOf(s);
+      return h("tr", {}, h("td", { text: s.name || "(ไม่มีชื่อ)" }), h("td", { text: s.phone || "-" }), h("td", { text: dateTh(s.createdAt) }),
+        h("td", { class: "n", text: st.error ? "?" : String(st.bills) }), h("td", { class: "n", text: st.error ? "?" : money(st.sales) }),
+        h("td", {}, h("span", { class: "tag" + (suspended(s) ? " off" : ""), text: suspended(s) ? "ถูกระงับ" : "ใช้งาน" })),
+        h("td", {}, h("button", { class: "sbtn", text: "ดูรายละเอียด", onclick: () => detail(s) }), " ",
+          h("button", { class: "sbtn" + (suspended(s) ? "" : " danger"), text: suspended(s) ? "เปิดใช้" : "ระงับ", onclick: () => toggle(s) })));
+    });
+    panel.append(h("table", {}, h("thead", {}, head), h("tbody", {}, ...body)));
+  };
+  fill();
+}
+
+async function toggle(s) {
+  const next = suspended(s) ? "active" : "suspended";
+  const msg = next === "suspended"
+    ? `ระงับร้าน “${s.name}” ?\nลูกค้าจะสั่งอาหารที่ร้านนี้ไม่ได้ และเจ้าของร้านจะเข้าใช้งานไม่ได้ (ข้อมูลไม่หาย)`
+    : `เปิดใช้งานร้าน “${s.name}” อีกครั้ง ?`;
+  if (!confirm(msg)) return;
+  try { await B.setShopStatus(s.id, next); s.status = next; renderOverview(); renderShops(); if (!$("sheet").classList.contains("hide")) detail(s); }
+  catch (e) { alert("เปลี่ยนสถานะไม่ได้: " + (e.code || e.message)); }
+}
+
+// ---------- รายละเอียดร้าน ----------
+async function detail(s) {
+  const body = $("sheetBody"), st = stOf(s);
+  body.textContent = "";
+  const close = () => $("sheet").classList.add("hide");
+  body.append(h("h3", { text: s.name || "(ไม่มีชื่อ)" }),
+    h("div", { class: "kv" },
+      h("span", { text: "สถานะ" }), h("span", {}, h("span", { class: "tag" + (suspended(s) ? " off" : ""), text: suspended(s) ? "ถูกระงับ" : "ใช้งาน" })),
+      h("span", { text: "เบอร์พร้อมเพย์" }), h("span", { text: s.phone || "-" }),
+      h("span", { text: "สมัครเมื่อ" }), h("span", { text: dateTh(s.createdAt) }),
+      h("span", { text: "รหัสร้าน" }), h("span", { text: s.id, style: "word-break:break-all;font-size:12px" })),
+    h("div", { class: "cards" },
+      h("div", { class: "kpi" }, h("small", { text: `ยอดขาย (${RANGES[range]})` }), h("b", { text: money(st.sales) + " ฿" })),
+      h("div", { class: "kpi" }, h("small", { text: "จำนวนบิล" }), h("b", { text: String(st.bills) })),
+      h("div", { class: "kpi" }, h("small", { text: "เฉลี่ยต่อบิล" }), h("b", { text: money(st.bills ? st.sales / st.bills : 0) + " ฿" }))));
+  const info = h("div", { class: "mut", text: "กำลังโหลดเมนูและออเดอร์ล่าสุด..." });
+  body.append(info,
+    h("div", { class: "bar", style: "margin-top:12px" },
+      h("button", { class: "sbtn" + (suspended(s) ? "" : " danger"), text: suspended(s) ? "เปิดใช้ร้านนี้" : "ระงับร้านนี้", onclick: () => toggle(s) }),
+      h("button", { class: "sbtn", text: "ปิด", onclick: close })));
+  $("sheet").classList.remove("hide");
+  try {
+    const [menu, orders] = await Promise.all([B.listMenu(s.id), B.listOrders(s.id, 20)]);
+    info.textContent = "";
+    info.className = "";
+    info.append(h("p", { text: `จำนวนเมนู: ${menu.length} รายการ (ปิดขาย ${menu.filter(m => m.available === false).length})`, style: "margin:6px 0" }),
+      h("h3", { text: "ออเดอร์ล่าสุด 20 รายการ", style: "font-size:15px" }));
+    if (!orders.length) info.append(h("p", { text: "ยังไม่มีออเดอร์", class: "mut" }));
+    else info.append(h("div", { style: "overflow-x:auto" }, h("table", {},
+      h("thead", {}, h("tr", {}, ...["เวลา", "โต๊ะ", "รายการ"].map(t => h("th", { text: t })), h("th", { class: "n", text: "ยอด" }), h("th", { text: "สถานะ" }))),
+      h("tbody", {}, ...orders.map(o => h("tr", {},
+        h("td", { text: new Date(o.createdAtMs).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
+        h("td", { text: o.table }),
+        h("td", { text: (o.items || []).map(i => `${i.name}×${i.qty}`).join(", "), style: "white-space:normal;min-width:180px" }),
+        h("td", { class: "n", text: money(o.total) }),
+        h("td", { text: (o.paid ? "จ่ายแล้ว" : "ยังไม่จ่าย") })))))));
+  } catch (e) { info.textContent = "โหลดรายละเอียดไม่ได้: " + (e.code || e.message); }
+}
+$("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").classList.add("hide"); };
+
+function exportCSV() {
+  const q = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
+  const rows = [["รหัสร้าน", "ชื่อร้าน", "เบอร์พร้อมเพย์", "สมัครเมื่อ", "สถานะ", `บิล(${RANGES[range]})`, `ยอดขาย(${RANGES[range]})`].map(q).join(",")];
+  for (const s of shops) {
+    const st = stOf(s);
+    rows.push([s.id, s.name, s.phone, s.createdAt ? new Date(s.createdAt).toLocaleString("th-TH") : "", suspended(s) ? "ถูกระงับ" : "ใช้งาน", st.bills, st.sales].map(q).join(","));
+  }
+  const blob = new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: "shops.csv" });
+  document.body.append(a); a.click(); a.remove();
+}
+</script>
+</body>
+</html>
