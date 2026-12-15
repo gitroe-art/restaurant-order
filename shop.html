@@ -400,16 +400,20 @@ function publishMenu(list) {
         const cur = await B.readMenuPub(shopId);
         if (cur.length && cur.every(c => c.hash === hash && c.n === cur.length)) { pubHash = hash; return; }
       }
-      const LIM = 900000, chunks = []; let part = [], size = 2;
+      const LIM = 800000, chunks = [], enc = new TextEncoder(); let part = [], size = 2;
       for (const it of list) {
-        const len = JSON.stringify(it).length + 1;
+        const len = enc.encode(JSON.stringify(it)).length + 1;
         if (part.length && size + len > LIM) { chunks.push(part); part = []; size = 2; }
         part.push(it); size += len;
       }
       chunks.push(part);
       await B.saveMenuPub(shopId, chunks.map((items, i) => ({ i, n: chunks.length, hash, items })));
       pubHash = hash;
-    } catch (e) { console.warn("menuPub:", e.code || e.message); }
+    } catch (e) {
+      console.warn("menuPub:", e.code || e.message);
+      // เผยแพร่ไม่สำเร็จ: ล้างสำเนาเก่าเพื่อไม่ให้ลูกค้าเห็นเมนู/ราคาที่ล้าสมัย (ลูกค้าจะอ่านทีละรายการแทน)
+      B.saveMenuPub(shopId, []).catch(() => {});
+    }
   }, 800);
 }
 
