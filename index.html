@@ -80,6 +80,18 @@ let SHOP = null;
 const addOrder = o => B.addOrder(shopId, o);
 const watchOrder = (id, cb) => B.watchOrder(shopId, id, cb);
 const watchMenu = (cb, e) => B.watchMenu(shopId, cb, e);
+// อ่านเมนูจากสำเนารวม (menuPub) ก่อน: ไม่กี่ reads ต่อการสแกน; ถ้าไม่มี/อ่านไม่ได้ ถอยกลับไปอ่านทีละรายการแบบเดิม
+const watchMenuFast = (cb, e) => {
+  let off = null, fell = false;
+  const fall = () => { if (fell) return; fell = true; if (off) off(); off = watchMenu(cb, e); };
+  off = B.watchMenuPub(shopId, docs => {
+    if (fell) return;
+    const n = docs.length && docs[0].n;
+    if (!n || docs.length !== n || docs.some(d => d.n !== n || d.hash !== docs[0].hash)) return fall();
+    cb(docs.slice().sort((a, b) => a.i - b.i).flatMap(d => d.items));
+  }, fall);
+  return () => { if (off) off(); };
+};
 const LAST = "lastOrder:" + shopId;
 
 const $ = id => document.getElementById(id);
@@ -355,7 +367,7 @@ function fatal(msg) {
   $("shop").textContent = SHOP.name || "สั่งอาหาร";
   document.title = SHOP.name || "สั่งอาหาร";
   renderMenu();
-  watchMenu(list => {
+  watchMenuFast(list => {
     MENU = list;
     byId = Object.fromEntries(list.map(m => [m.id, m]));
     lines = lines.filter(lineOk);

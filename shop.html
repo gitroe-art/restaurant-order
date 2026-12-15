@@ -381,7 +381,36 @@ async function handleUser(user) {
     assignQueues(list);
     renderOrders();
   }, err => { alert("อ่านออเดอร์ไม่ได้ (ตรวจกฎ Firestore และอีเมลร้าน): " + err.code); });
-  offMenu = watchMenu(list => { menu = list; renderMenuMgr(); }, err => { alert("อ่านเมนูไม่ได้: " + err.code); });
+  offMenu = watchMenu(list => { menu = list; renderMenuMgr(); publishMenu(list); }, err => { alert("อ่านเมนูไม่ได้: " + err.code); });
+}
+
+// สำเนาเมนูรวมสำหรับลูกค้า: ลูกค้าอ่านไม่กี่เอกสารแทนอ่านทีละรายการ (ประหยัดโควตา Firestore)
+// ถ้าเขียนไม่ได้ (เช่น ยังไม่ได้ Publish กฎ) จะข้ามเงียบ ๆ และลูกค้าใช้วิธีเดิมแทน
+let pubTimer = null, pubHash = null, pubFirst = true;
+function publishMenu(list) {
+  clearTimeout(pubTimer);
+  pubTimer = setTimeout(async () => {
+    try {
+      const json = JSON.stringify(list);
+      let hsh = 5381; for (let i = 0; i < json.length; i++) hsh = ((hsh * 33) ^ json.charCodeAt(i)) >>> 0;
+      const hash = hsh.toString(36) + "." + json.length;
+      if (pubHash === hash) return;
+      if (pubFirst) {
+        pubFirst = false;
+        const cur = await B.readMenuPub(shopId);
+        if (cur.length && cur.every(c => c.hash === hash && c.n === cur.length)) { pubHash = hash; return; }
+      }
+      const LIM = 900000, chunks = []; let part = [], size = 2;
+      for (const it of list) {
+        const len = JSON.stringify(it).length + 1;
+        if (part.length && size + len > LIM) { chunks.push(part); part = []; size = 2; }
+        part.push(it); size += len;
+      }
+      chunks.push(part);
+      await B.saveMenuPub(shopId, chunks.map((items, i) => ({ i, n: chunks.length, hash, items })));
+      pubHash = hash;
+    } catch (e) { console.warn("menuPub:", e.code || e.message); }
+  }, 800);
 }
 
 function renderOrders() {

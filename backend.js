@@ -156,6 +156,13 @@ const demo = {
     const k = "demoMenu:" + shop;
     return sub(k, () => cb(jget(k, []).slice().sort(bySort)));
   },
+  // เมนูรวม (สำเนาสาธารณะที่ลูกค้าอ่านแทนการอ่านทีละรายการ)
+  watchMenuPub(shop, cb) {
+    const k = "demoMenuPub:" + shop;
+    return sub(k, () => cb(jget(k, [])));
+  },
+  async readMenuPub(shop) { return jget("demoMenuPub:" + shop, []); },
+  async saveMenuPub(shop, chunks) { jset("demoMenuPub:" + shop, chunks); },
   async saveMenuItem(shop, item) {
     const k = "demoMenu:" + shop, m = jget(k, []);
     const id = item.id || "i" + rid();
@@ -342,6 +349,22 @@ const real = {
     return lazyUnsub(fb().then(({ f, db }) =>
       f.onSnapshot(col(f, db, shop, "menu"), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort(bySort)), onErr)));
   },
+  watchMenuPub(shop, cb, onErr) {
+    return lazyUnsub(fb().then(({ f, db }) =>
+      f.onSnapshot(col(f, db, shop, "menuPub"), s => cb(s.docs.map(d => d.data())), onErr)));
+  },
+  async readMenuPub(shop) {
+    const { f, db } = await fb();
+    return (await f.getDocs(col(f, db, shop, "menuPub"))).docs.map(d => d.data());
+  },
+  async saveMenuPub(shop, chunks) {
+    const { f, db } = await fb();
+    const cur = await f.getDocs(col(f, db, shop, "menuPub"));
+    const b = f.writeBatch(db);
+    chunks.forEach(c => b.set(f.doc(db, "shops", shop, "menuPub", String(c.i)), c));
+    cur.docs.forEach(d => { if (Number(d.id) >= chunks.length || isNaN(Number(d.id))) b.delete(d.ref); });
+    await b.commit();
+  },
   async saveMenuItem(shop, item) {
     const { f, db } = await fb();
     const id = item.id || f.doc(col(f, db, shop, "menu")).id;
@@ -362,6 +385,6 @@ export const {
   register, login, logout, resetPassword, onUser, getShop, saveShop,
   isAdmin, listShops, setShopStatus, listOrders, listMenu,
   addOrder, watchOrder, watchOrders, updateOrder, fetchPaid, fetchExpenses, addExpense, deleteExpense,
-  watchMenu, saveMenuItem, deleteMenuItem, seedMenu,
+  watchMenu, watchMenuPub, readMenuPub, saveMenuPub, saveMenuItem, deleteMenuItem, seedMenu,
   getPayroll, saveStaff, addAdvance, deleteAdvance, savePaySettings, savePayslip, voidPayslip,
 } = DEMO ? demo : real;
