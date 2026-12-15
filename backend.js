@@ -103,7 +103,44 @@ const demo = {
   },
   async addExpense(shop, e) {
     const k = "demoExpenses:" + shop, all = jget(k, {});
-    all["e" + rid()] = { ...e, createdAt: Date.now() }; jset(k, all);
+    const id = "e" + rid(); all[id] = { ...e, createdAt: Date.now() }; jset(k, all);
+    return id;
+  },
+  // เงินเดือน
+  async getPayroll(shop) {
+    const list = k => Object.entries(jget(k + shop, {})).map(([id, d]) => ({ ...d, id }));
+    return {
+      staff: list("demoStaff:"),
+      advances: list("demoAdvances:").filter(a => a.settledBy === ""),
+      slips: list("demoPayslips:").sort((a, b) => b.to.localeCompare(a.to)),
+      settings: jget("demoPayConfig:" + shop, {}),
+    };
+  },
+  async saveStaff(shop, st) {
+    const k = "demoStaff:" + shop, all = jget(k, {}), { id, ...data } = st;
+    all[id || "s" + rid()] = data; jset(k, all);
+  },
+  async addAdvance(shop, a) {
+    const k = "demoAdvances:" + shop, all = jget(k, {});
+    all["a" + rid()] = { ...a, settledBy: "", createdAt: Date.now() }; jset(k, all);
+  },
+  async deleteAdvance(shop, id) {
+    const k = "demoAdvances:" + shop, all = jget(k, {}); delete all[id]; jset(k, all);
+  },
+  async savePaySettings(shop, cfg) { jset("demoPayConfig:" + shop, cfg); },
+  async savePayslip(shop, pid, slip, expense) {
+    const k = "demoPayslips:" + shop, all = jget(k, {});
+    if (all[pid]) throw err("already-paid");
+    const expId = expense ? await demo.addExpense(shop, expense) : "";
+    all[pid] = { ...slip, expId, createdAt: Date.now() }; jset(k, all);
+    const ak = "demoAdvances:" + shop, adv = jget(ak, {});
+    slip.advIds.forEach(id => { if (adv[id]) adv[id].settledBy = pid; }); jset(ak, adv);
+  },
+  async voidPayslip(shop, slip) {
+    if (slip.expId) await demo.deleteExpense(shop, slip.expId);
+    const ak = "demoAdvances:" + shop, adv = jget(ak, {});
+    (slip.advIds || []).forEach(id => { if (adv[id]) adv[id].settledBy = ""; }); jset(ak, adv);
+    const k = "demoPayslips:" + shop, all = jget(k, {}); delete all[slip.id]; jset(k, all);
   },
   async deleteExpense(shop, id) {
     const k = "demoExpenses:" + shop, all = jget(k, {}); delete all[id]; jset(k, all);
@@ -233,7 +270,61 @@ const real = {
   },
   async addExpense(shop, e) {
     const { f, db } = await fb();
-    await f.addDoc(col(f, db, shop, "expenses"), { ...e, createdAt: Date.now() });
+    const ref = await f.addDoc(col(f, db, shop, "expenses"), { ...e, createdAt: Date.now() });
+    return ref.id;
+  },
+  // เงินเดือน (เจ้าของร้านเท่านั้น)
+  async getPayroll(shop) {
+    const { f, db } = await fb();
+    const rows = s => s.docs.map(d => ({ ...d.data(), id: d.id }));
+    const [st, adv, sl, cfg] = await Promise.all([
+      f.getDocs(col(f, db, shop, "staff")),
+      f.getDocs(f.query(col(f, db, shop, "advances"), f.where("settledBy", "==", ""))),
+      f.getDocs(f.query(col(f, db, shop, "payslips"), f.orderBy("to", "desc"), f.limit(300))),
+      f.getDoc(f.doc(db, "shops", shop, "config", "payroll")),
+    ]);
+    return { staff: rows(st), advances: rows(adv), slips: rows(sl), settings: cfg.exists() ? cfg.data() : {} };
+  },
+  async saveStaff(shop, st) {
+    const { f, db } = await fb();
+    const { id, ...data } = st;
+    const ref = id ? f.doc(db, "shops", shop, "staff", id) : f.doc(col(f, db, shop, "staff"));
+    await f.setDoc(ref, data);
+  },
+  async addAdvance(shop, a) {
+    const { f, db } = await fb();
+    await f.addDoc(col(f, db, shop, "advances"), { ...a, settledBy: "", createdAt: Date.now() });
+  },
+  async deleteAdvance(shop, id) {
+    const { f, db } = await fb();
+    await f.deleteDoc(f.doc(db, "shops", shop, "advances", id));
+  },
+  async savePaySettings(shop, cfg) {
+    const { f, db } = await fb();
+    await f.setDoc(f.doc(db, "shops", shop, "config", "payroll"), cfg);
+  },
+  // บันทึกสลิป + ค่าใช้จ่าย + ปิดรายการเบิก ในชุดเดียว (สำเร็จหรือล้มเหลวพร้อมกัน)
+  // สลิปมีรหัสตามพนักงาน+งวด และกฎห้ามแก้ไข จึงจ่ายซ้ำงวดเดิมไม่ได้
+  async savePayslip(shop, pid, slip, expense) {
+    const { f, db } = await fb();
+    const batch = f.writeBatch(db);
+    let expId = "";
+    if (expense) {
+      const ref = f.doc(col(f, db, shop, "expenses"));
+      expId = ref.id;
+      batch.set(ref, { ...expense, createdAt: Date.now() });
+    }
+    batch.set(f.doc(db, "shops", shop, "payslips", pid), { ...slip, expId, createdAt: Date.now() });
+    slip.advIds.forEach(id => batch.update(f.doc(db, "shops", shop, "advances", id), { settledBy: pid }));
+    await batch.commit();
+  },
+  async voidPayslip(shop, slip) {
+    const { f, db } = await fb();
+    const batch = f.writeBatch(db);
+    if (slip.expId) batch.delete(f.doc(db, "shops", shop, "expenses", slip.expId));
+    (slip.advIds || []).forEach(id => batch.update(f.doc(db, "shops", shop, "advances", id), { settledBy: "" }));
+    batch.delete(f.doc(db, "shops", shop, "payslips", slip.id));
+    await batch.commit();
   },
   async deleteExpense(shop, id) {
     const { f, db } = await fb();
@@ -272,4 +363,5 @@ export const {
   isAdmin, listShops, setShopStatus, listOrders, listMenu,
   addOrder, watchOrder, watchOrders, updateOrder, fetchPaid, fetchExpenses, addExpense, deleteExpense,
   watchMenu, saveMenuItem, deleteMenuItem, seedMenu,
+  getPayroll, saveStaff, addAdvance, deleteAdvance, savePaySettings, savePayslip, voidPayslip,
 } = DEMO ? demo : real;

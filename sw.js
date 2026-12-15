@@ -1,8 +1,8 @@
 // Service worker ของหน้าร้าน: ใช้เพื่อให้ติดตั้งเป็นแอปได้ และเปิดหน้าเปล่าได้แม้ออฟไลน์ชั่วคราว
 // หลักการ: ขอจากเน็ตก่อนเสมอ (network-first) เพื่อให้ได้โค้ดล่าสุด ใช้แคชเฉพาะตอนเน็ตหลุด
 // ไม่แคชข้อมูลจาก Firebase/Google (คนละโดเมน) ข้อมูลออเดอร์จึงสดเสมอ
-const CACHE = "shop-shell-v1";
-const SHELL = ["./shop.html", "./backend.js", "./config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const CACHE = "shop-shell-v2";
+const SHELL = ["./shop.html", "./backend.js", "./config.js", "./payroll.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));

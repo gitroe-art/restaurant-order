@@ -76,7 +76,7 @@ button{font:inherit;cursor:pointer}
 .change{background:#ebfbee;color:#2b8a3e;border-radius:10px;padding:10px;text-align:center;font-size:20px;font-weight:600;margin:10px 0}
 .change.bad{background:#fff5f5;color:#c92a2a}
 /* ยอดขาย */
-#sales{max-width:900px;margin:0 auto;padding:12px}
+#sales,#payroll{max-width:900px;margin:0 auto;padding:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0}
 .kpi{background:#fff;border-radius:12px;padding:12px}.kpi small{color:#777;display:block}.kpi b{font-size:22px}
 .panel{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px}
@@ -115,6 +115,7 @@ button{font:inherit;cursor:pointer}
     <div>
       <button class="hbtn on" id="tabOrders">ออเดอร์</button>
       <button class="hbtn" id="tabSales">ยอดขาย</button>
+      <button class="hbtn" id="tabPayroll">เงินเดือน</button>
       <button class="hbtn" id="tabMenu">จัดการเมนู</button>
       <button class="hbtn" id="tabSettings">ตั้งค่าร้าน</button>
       <button class="hbtn" id="soundBtn">เปิดเสียงเตือน</button>
@@ -123,6 +124,7 @@ button{font:inherit;cursor:pointer}
   </header>
   <div id="board"></div>
   <div id="sales" class="hide"></div>
+  <div id="payroll" class="hide"></div>
   <div id="menuMgr" class="hide"></div>
   <div id="settings" class="hide"></div>
 </div>
@@ -132,6 +134,7 @@ button{font:inherit;cursor:pointer}
 <script type="module">
 import { STATUS } from "./config.js";
 import * as B from "./backend.js";
+import { renderPayroll } from "./payroll.js";
 const { DEMO } = B;
 
 // รหัสร้านปัจจุบัน (uid ของเจ้าของร้าน) และข้อมูลร้าน — ฟังก์ชันด้านล่างเรียก backend โดยแนบรหัสร้านให้เอง
@@ -238,6 +241,9 @@ function tab(name) {
   $("tabMenu").classList.toggle("on", name === "menu");
   $("tabSales").classList.toggle("on", name === "sales");
   $("tabSettings").classList.toggle("on", name === "settings");
+  $("payroll").classList.toggle("hide", name !== "payroll");
+  $("tabPayroll").classList.toggle("on", name === "payroll");
+  if (name === "payroll") renderPayroll($("payroll"), { B, shopId, h, money, dayKey, showSheet, sheetBody: $("sheetBody"), receipt: $("receipt"), shopName: SHOP.name });
   if (name === "sales") loadSales();
   if (name === "settings") renderSettings();
 }
@@ -245,6 +251,7 @@ $("tabOrders").onclick = () => tab("orders");
 $("tabMenu").onclick = () => tab("menu");
 $("tabSales").onclick = () => tab("sales");
 $("tabSettings").onclick = () => tab("settings");
+$("tabPayroll").onclick = () => tab("payroll");
 
 // ---------- ตั้งค่าร้าน ----------
 function customerBase() { return new URL("./", location.href).href; }
