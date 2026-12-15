@@ -15,6 +15,21 @@ const V = "https://www.gstatic.com/firebasejs/10.12.2/";
 const ms = t => (t && t.toMillis ? t.toMillis() : typeof t === "number" ? t : Date.now());
 const norm = (id, d) => ({ id, ...d, createdAtMs: ms(d.createdAt) });
 const clean = o => JSON.parse(JSON.stringify(o)); // ตัดค่า undefined ที่ Firestore ไม่รับ
+// ไฟล์สำรอง: แปลง Timestamp เป็น {__ts: มิลลิวินาที} ให้รูปแบบชัดเจน
+const BK_COLS = ["menu", "orders", "expenses", "staff", "advances", "payslips", "config"];
+const bkVal = v => {
+  if (v && typeof v === "object") {
+    if (typeof v.toMillis === "function") return { __ts: v.toMillis() };
+    if (Array.isArray(v)) return v.map(bkVal);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, bkVal(x)]));
+  }
+  return v;
+};
+const bkFile = (shopId, shop, cols) => ({
+  format: "restaurant-order-backup", v: 1, shopId, exportedAt: Date.now(),
+  counts: Object.fromEntries(Object.entries(cols).map(([k, a]) => [k, a.length])),
+  shop, collections: cols,
+});
 const bySort = (a, b) => (a.sort ?? 0) - (b.sort ?? 0);
 const seedList = () => DEFAULT_MENU.map((x, i) => ({ ...x, sort: i, available: true }));
 const err = (code, message = code) => Object.assign(new Error(message), { code });
@@ -155,6 +170,18 @@ const demo = {
   watchMenu(shop, cb) {
     const k = "demoMenu:" + shop;
     return sub(k, () => cb(jget(k, []).slice().sort(bySort)));
+  },
+  async exportShop(shop) {
+    const toList = v => Array.isArray(v) ? v.map(x => ({ id: x.id, data: bkVal(x) }))
+      : Object.entries(v || {}).map(([id, d]) => ({ id, data: bkVal(d) }));
+    const cols = {
+      menu: toList(jget("demoMenu:" + shop, [])), orders: toList(jget("demoOrders:" + shop, {})),
+      expenses: toList(jget("demoExpenses:" + shop, {})), staff: toList(jget("demoStaff:" + shop, {})),
+      advances: toList(jget("demoAdvances:" + shop, {})), payslips: toList(jget("demoPayslips:" + shop, {})),
+      config: jget("demoPayConfig:" + shop, null) ? [{ id: "payroll", data: bkVal(jget("demoPayConfig:" + shop, {})) }] : [],
+    };
+    const s = jget("demoShops", {})[shop];
+    return { file: bkFile(shop, s ? bkVal(s) : null, cols), reads: 0 };
   },
   // เมนูรวม (สำเนาสาธารณะที่ลูกค้าอ่านแทนการอ่านทีละรายการ)
   watchMenuPub(shop, cb) {
@@ -349,6 +376,24 @@ const real = {
     return lazyUnsub(fb().then(({ f, db }) =>
       f.onSnapshot(col(f, db, shop, "menu"), s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })).sort(bySort)), onErr)));
   },
+  async exportShop(shop) {
+    const { f, db } = await fb();
+    let reads = 0;
+    const sd = await f.getDoc(f.doc(db, "shops", shop)); reads++;
+    const cols = {};
+    for (const name of BK_COLS) {
+      const out = []; let last = null;
+      for (;;) {
+        const q = f.query(col(f, db, shop, name), f.orderBy(f.documentId()), ...(last ? [f.startAfter(last)] : []), f.limit(500));
+        const s = await f.getDocs(q); reads += s.size;
+        s.docs.forEach(d => out.push({ id: d.id, data: bkVal(d.data({ serverTimestamps: "estimate" })) }));
+        if (s.size < 500) break;
+        last = s.docs[s.docs.length - 1];
+      }
+      cols[name] = out;
+    }
+    return { file: bkFile(shop, sd.exists() ? bkVal(sd.data()) : null, cols), reads };
+  },
   watchMenuPub(shop, cb, onErr) {
     return lazyUnsub(fb().then(({ f, db }) =>
       f.onSnapshot(col(f, db, shop, "menuPub"), s => cb(s.docs.map(d => d.data())), onErr)));
@@ -385,6 +430,6 @@ export const {
   register, login, logout, resetPassword, onUser, getShop, saveShop,
   isAdmin, listShops, setShopStatus, listOrders, listMenu,
   addOrder, watchOrder, watchOrders, updateOrder, fetchPaid, fetchExpenses, addExpense, deleteExpense,
-  watchMenu, watchMenuPub, readMenuPub, saveMenuPub, saveMenuItem, deleteMenuItem, seedMenu,
+  watchMenu, watchMenuPub, readMenuPub, saveMenuPub, exportShop, saveMenuItem, deleteMenuItem, seedMenu,
   getPayroll, saveStaff, addAdvance, deleteAdvance, savePaySettings, savePayslip, voidPayslip,
 } = DEMO ? demo : real;

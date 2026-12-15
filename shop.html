@@ -290,6 +290,26 @@ function renderSettings() {
       h("button", { class: "sbtn", text: "คัดลอกลิงก์", onclick: async () => { try { await navigator.clipboard.writeText(link); copied.textContent = "คัดลอกแล้ว"; } catch { li.select(); copied.textContent = "กด Ctrl/Cmd+C เพื่อคัดลอก"; } } }),
       h("a", { class: "pbtn", href: `qr-tables.html?${shopQuery({ name: SHOP.name || "" })}`, target: "_blank", text: "สร้าง QR ประจำโต๊ะ", style: "text-decoration:none" }),
       copied)));
+  const bkMsg = h("div", { class: "msg" }), bkOk = h("div", { class: "ok" });
+  const bkBtn = h("button", { class: "sbtn", text: "ดาวน์โหลดไฟล์สำรองข้อมูลร้าน" });
+  bkBtn.onclick = async () => {
+    bkMsg.textContent = bkOk.textContent = "";
+    if (!confirm("ดาวน์โหลดไฟล์สำรองข้อมูลทั้งร้าน (เมนู ออเดอร์ รายจ่าย พนักงานและเงินเดือน)\n\n• ไฟล์มีชื่อและเงินเดือนพนักงาน กับชื่อลูกค้า เก็บไว้ในที่ปลอดภัย อย่าแชร์ และอย่าอัปโหลดขึ้น GitHub\n• การสำรองจะอ่านข้อมูลทุกเอกสารหนึ่งครั้ง ใช้โควตาร่วมของระบบ แนะนำสัปดาห์ละครั้ง ไม่ใช่ทุกวัน\n• ไฟล์นี้เป็นสำเนาเก็บไว้ ยังกู้คืนกลับเข้าระบบอัตโนมัติไม่ได้\n\nดำเนินการต่อ?")) return;
+    bkBtn.disabled = true; bkBtn.textContent = "กำลังสำรอง...";
+    try {
+      const { file, reads } = await B.exportShop(shopId);
+      const blob = new Blob([JSON.stringify(file)], { type: "application/json" });
+      const a = h("a", { href: URL.createObjectURL(blob), download: `backup-${shopId.slice(0, 8)}-${dayKey(Date.now())}.json` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      const c = file.counts;
+      bkOk.textContent = `สำรองแล้ว: เมนู ${c.menu}, ออเดอร์ ${c.orders}, รายจ่าย ${c.expenses}, พนักงาน ${c.staff}, สลิป ${c.payslips} (อ่าน ${reads} เอกสาร)`;
+    } catch (e) { bkMsg.textContent = "สำรองไม่ได้: " + (e.code === "permission-denied" ? "ไม่มีสิทธิ์ (ร้านอาจถูกระงับ ติดต่อผู้ดูแลระบบ)" : (e.code || e.message)); }
+    bkBtn.disabled = false; bkBtn.textContent = "ดาวน์โหลดไฟล์สำรองข้อมูลร้าน";
+  };
+  root.append(h("div", { class: "panel" }, h("h3", { text: "สำรองข้อมูล" }),
+    h("p", { text: "ดาวน์โหลดสำเนาข้อมูลร้านเป็นไฟล์ไว้เก็บเอง (ใช้เก็บไว้เท่านั้น ยังกู้คืนอัตโนมัติไม่ได้)", style: "color:#777;font-size:14px;margin-top:0" }),
+    bkMsg, bkOk, h("div", { class: "toolbar" }, bkBtn)));
   root.append(h("div", { class: "panel" }, h("h3", { text: "บัญชี" }),
     h("p", { text: "อีเมลที่ใช้เข้าสู่ระบบ: " + (lastUser && lastUser.email || "-"), style: "margin:0 0 10px" }),
     h("button", { class: "sbtn danger", text: "ออกจากระบบ", onclick: () => B.logout() })));
